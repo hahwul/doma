@@ -160,13 +160,16 @@ module Doma::CLI
     private def render_text(states : Array(RepoState))
       color = Doma::Logger.color_enabled?
       # Display width, not `size`: a CJK/Hangul char takes two columns.
-      width = states.max_of { |s| Doma::TUI::Text.display_width(s.entry.path) }
+      # Sanitize first so a control byte is neither drawn nor counted.
+      shown = states.map { |s| Doma::TUI::Text.sanitize(s.entry.path) }
+      width = shown.max_of { |path| Doma::TUI::Text.display_width(path) }
 
-      states.each do |s|
-        path = color ? s.entry.path.colorize(:cyan).to_s : s.entry.path
-        # ljust on the *raw* path; colorized strings carry invisible ANSI
+      states.each_with_index do |s, i|
+        text = shown[i]
+        path = color ? text.colorize(:cyan).to_s : text
+        # Pad the plain text; colorized strings carry invisible ANSI
         # bytes that would throw the column math off.
-        pad = " " * (width - Doma::TUI::Text.display_width(s.entry.path))
+        pad = " " * (width - Doma::TUI::Text.display_width(text))
         cells = [status_cell(s, color), branch_cell(s, color), ab_cell(s, color), stash_cell(s, color), age_cell(s, color)]
           .reject(&.empty?).join("  ")
         puts "#{path}#{pad}  #{cells}".rstrip

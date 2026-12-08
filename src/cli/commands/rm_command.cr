@@ -99,7 +99,7 @@ module Doma::CLI
               # tell whether anything was actually removed.
               missing += 1
               Doma::Logger.error "not registered: #{raw}"
-              STDERR.puts "  #{not_registered_hint(db, raw)}"
+              Doma::Logger.detail(not_registered_hint(db, raw))
             end
           else
             on_path = db.find_entry(abs).try(&.tags) || [] of String
@@ -118,7 +118,7 @@ module Doma::CLI
             in Doma::Database::RemoveTagsResult::NotRegistered
               missing += 1
               Doma::Logger.error "not registered: #{raw}"
-              STDERR.puts "  #{not_registered_hint(db, raw)}"
+              Doma::Logger.detail(not_registered_hint(db, raw))
             end
           end
         rescue ex : Doma::ValidationError
@@ -127,7 +127,7 @@ module Doma::CLI
           failures += 1
           Doma::Logger.error ex.message || "invalid input: #{raw}"
           if hint = ex.hint
-            STDERR.puts "  #{hint}"
+            Doma::Logger.detail(hint)
           end
         end
       end

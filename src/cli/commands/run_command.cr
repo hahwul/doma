@@ -2,6 +2,7 @@ require "option_parser"
 require "json"
 require "colorize"
 require "../../db/database"
+require "../../tui/text"
 require "../../utils/errors"
 require "../../utils/logger"
 require "../../utils/parallel"
@@ -227,7 +228,7 @@ module Doma::CLI
         targets.each do |entry|
           break if @interrupted
           unless no_header
-            header = "▶ #{entry.path}"
+            header = "▶ #{Doma::TUI::Text.sanitize(entry.path)}"
             STDERR.puts(color ? header.colorize(:cyan).bold.to_s : header)
           end
           code = run_one(cmd, cmd_rest, entry, attach_stdin: true, capture: false).exit_code
@@ -279,7 +280,7 @@ module Doma::CLI
       STDERR.puts
       STDERR.puts parts.join(" · ")
       failed.each do |path, code|
-        msg = "  ✗ #{path} (exit #{code})"
+        msg = "  ✗ #{Doma::TUI::Text.sanitize(path)} (exit #{code})"
         STDERR.puts(color ? msg.colorize(:red).to_s : msg)
       end
     end
@@ -450,7 +451,7 @@ module Doma::CLI
     # `announce` uses.
     private def fail_result(path : String, reason : String, code : Int32, capture : Bool) : RunResult
       return RunResult.new(code, "", reason) if capture
-      STDERR.puts "✗ #{path}: #{reason}"
+      STDERR.puts "✗ #{Doma::TUI::Text.sanitize(path)}: #{Doma::TUI::Text.sanitize(reason)}"
       RunResult.new(code, "", "")
     end
 
@@ -460,10 +461,10 @@ module Doma::CLI
         # like `pwd` aren't drowned out by 2:1 chrome. Failures still
         # surface so a partial sweep can't slip past the user.
         return if no_header
-        msg = "✓ #{path} (exit 0)"
+        msg = "✓ #{Doma::TUI::Text.sanitize(path)} (exit 0)"
         STDERR.puts(color ? msg.colorize(:green).to_s : msg)
       else
-        msg = "✗ #{path} (exit #{code})"
+        msg = "✗ #{Doma::TUI::Text.sanitize(path)} (exit #{code})"
         STDERR.puts(color ? msg.colorize(:red).to_s : msg)
       end
     end

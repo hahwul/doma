@@ -6,15 +6,19 @@ module Doma
   class Error < Exception
     getter exit_code : Int32
     getter hint : String?
+    # Rows that belong under the message (a candidate list). Kept out of
+    # the message so a newline inside one path cannot forge another row,
+    # and so the message itself stays a single log line.
+    getter rows : Array(String)
 
-    def initialize(message : String, @exit_code : Int32 = 1, @hint : String? = nil)
+    def initialize(message : String, @exit_code : Int32 = 1, @hint : String? = nil, @rows : Array(String) = [] of String)
       super(message)
     end
   end
 
   class ValidationError < Error
-    def initialize(message : String, hint : String? = nil)
-      super(message, 2, hint)
+    def initialize(message : String, hint : String? = nil, *, rows : Array(String) = [] of String)
+      super(message, 2, hint, rows)
     end
   end
 

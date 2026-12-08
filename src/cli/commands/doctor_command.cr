@@ -1,5 +1,6 @@
 require "option_parser"
 require "../../db/database"
+require "../../tui/text"
 require "../../utils/config"
 require "../../utils/errors"
 require "../../utils/logger"
@@ -111,12 +112,14 @@ module Doma::CLI
     end
 
     private def kv(key : String, value : String, *, present : Bool? = nil)
+      # One column, same as ✓ / ·. Two spaces pushed unmarked rows
+      # (home, status, size) one column past the marked ones.
       marker = case present
                in true  then color_marker("✓", :green)
                in false then color_marker("·", :dark_gray)
-               in nil   then "  "
+               in nil   then " "
                end
-      puts "  #{marker} #{key.ljust(20)} #{value}"
+      puts "  #{marker} #{key.ljust(20)} #{Doma::TUI::Text.sanitize(value)}"
     end
 
     private def color_marker(glyph : String, color : Symbol) : String

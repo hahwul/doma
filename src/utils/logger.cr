@@ -1,4 +1,5 @@
 require "colorize"
+require "../tui/text"
 
 # `color_enabled?` (and the `color` flags derived from it) is the only
 # gate. Crystal's own default also turns Colorize off whenever STDERR
@@ -34,25 +35,48 @@ module Doma
 
     def info(msg : String)
       return if @@quiet
-      STDOUT.puts msg
+      STDOUT.puts visible(msg)
     end
 
     def success(msg : String)
       return if @@quiet
-      STDOUT.puts(color_enabled? ? "✓ #{msg}".colorize(:green).to_s : "✓ #{msg}")
+      text = "✓ #{visible(msg)}"
+      STDOUT.puts(color_enabled? ? text.colorize(:green).to_s : text)
     end
 
     def warn(msg : String)
-      STDERR.puts(color_enabled?(STDERR) ? "! #{msg}".colorize(:yellow).to_s : "! #{msg}")
+      text = "! #{visible(msg)}"
+      STDERR.puts(color_enabled?(STDERR) ? text.colorize(:yellow).to_s : text)
     end
 
     def error(msg : String)
-      STDERR.puts(color_enabled?(STDERR) ? "✗ #{msg}".colorize(:red).to_s : "✗ #{msg}")
+      text = "✗ #{visible(msg)}"
+      STDERR.puts(color_enabled?(STDERR) ? text.colorize(:red).to_s : text)
     end
 
     def debug(msg : String)
       return unless @@debug
-      STDERR.puts(color_enabled?(STDERR) ? "· #{msg}".colorize(:dark_gray).to_s : "· #{msg}")
+      text = "· #{visible(msg)}"
+      STDERR.puts(color_enabled?(STDERR) ? text.colorize(:dark_gray).to_s : text)
+    end
+
+    # Indented follow-up under an error (a hint, a "did you mean").
+    # Same scrub as the error line itself: hints often quote a path.
+    def detail(msg : String)
+      STDERR.puts "  #{visible(msg)}"
+    end
+
+    # One pre-split row under an error. Scrubbed on its own so a newline
+    # inside that row cannot open a further row.
+    def line(msg : String)
+      STDERR.puts visible(msg)
+    end
+
+    # Directory names are not a trusted character set. A path containing
+    # ESC or a newline would otherwise clear the screen or forge extra
+    # log lines. Machine-readable output does not go through here.
+    private def visible(msg : String) : String
+      Doma::TUI::Text.sanitize(msg)
     end
   end
 end
