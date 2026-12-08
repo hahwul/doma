@@ -3,6 +3,7 @@ require "json"
 require "colorize"
 require "../../db/database"
 require "../../services/trash"
+require "../../tui/text"
 require "../../utils/duration"
 require "../../utils/errors"
 require "../../utils/logger"
@@ -122,10 +123,17 @@ module Doma::CLI
     # trash, restore with …" steer lives, and it's too useful to drop
     # just because the caller asked for JSON.
     private def emit_error_json(raw : String, ex : Doma::Error)
+      message = ex.message || "not registered"
+      unless ex.lines.empty?
+        message = String.build do |io|
+          io << message
+          ex.lines.each { |row| io << '\n'; io << row }
+        end
+      end
       payload = {
         "input" => raw,
         "found" => false,
-        "error" => ex.message || "not registered",
+        "error" => message,
       } of String => String | Bool
       if hint = ex.hint
         payload["hint"] = hint
@@ -213,14 +221,16 @@ module Doma::CLI
         return db.find_entry(hits.first.path)
       end
 
-      lines = hits.first(8).map do |e|
+      shown = Doma::TUI::Text.sanitize(query)
+      rows = hits.first(8).map do |e|
         tag_str = e.tags.empty? ? "" : "\t##{e.tags.join(" #")}"
-        "  #{e.short_id}  #{e.path}#{tag_str}"
+        "  #{e.short_id}  #{Doma::TUI::Text.sanitize(e.path)}#{tag_str}"
       end
-      more = hits.size > 8 ? "\n  ... and #{hits.size - 8} more" : ""
+      rows << "  ... and #{hits.size - 8} more" if hits.size > 8
       raise Doma::ValidationError.new(
-        "multiple matches for '#{query}':\n#{lines.join("\n")}#{more}",
-        "pick one with `doma info <short_id>` or narrow with `doma list #{query}`"
+        "multiple matches for '#{shown}':",
+        "pick one with `doma info <short_id>` or narrow with `doma list #{shown}`",
+        lines: rows
       )
     end
 
@@ -249,10 +259,11 @@ module Doma::CLI
       # Header: short_id (dim) + canonical path (cyan), so the eye lands
       # on the path while the id stays available for copy-paste.
       short_str = color ? info.short_id.colorize(:dark_gray).to_s : info.short_id
-      path_str = color ? info.path.colorize(:cyan).to_s : info.path
+      shown = Doma::TUI::Text.sanitize(info.path)
+      path_str = color ? shown.colorize(:cyan).to_s : shown
       puts "#{short_str}  #{path_str}"
 
-      kv "basename", info.basename
+      kv "basename", Doma::TUI::Text.sanitize(info.basename)
       exists_label = if exists
                        "yes"
                      elsif color
@@ -287,7 +298,7 @@ module Doma::CLI
       # trap when paths look almost-but-not-identical.
       canonical = info.path
       if raw != canonical && raw != "."
-        STDERR.puts "  (resolved '#{raw}' → '#{canonical}')"
+        STDERR.puts "  (resolved '#{Doma::TUI::Text.sanitize(raw)}' → '#{Doma::TUI::Text.sanitize(canonical)}')"
       end
     end
 

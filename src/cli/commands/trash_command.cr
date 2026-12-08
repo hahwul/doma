@@ -93,7 +93,8 @@ module Doma::CLI
         # path (the part that disambiguates similar entries) stays
         # visible. Final ljust pads short paths to the same column width.
         # Display width, not `size`: a CJK/Hangul char takes two columns.
-        path = Doma::TUI::Text.display_width(e.path) > 50 ? "…#{Doma::TUI::Text.tail_fit(e.path, 49)}" : e.path
+        shown = Doma::TUI::Text.sanitize(e.path)
+        path = Doma::TUI::Text.display_width(shown) > 50 ? "…#{Doma::TUI::Text.tail_fit(shown, 49)}" : shown
         pad = " " * (51 - Doma::TUI::Text.display_width(path))
         tags = e.tags.empty? ? "-" : e.tags.join(",")
         puts "#{id}  #{age}  #{path}#{pad} #{tags}"

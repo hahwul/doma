@@ -200,13 +200,13 @@ module Doma::CLI
     # most useful next step — a typo/parent hint for a bogus tag, or the
     # first-run "add ." cue when the database is simply empty.
     private def report_empty(db : Doma::Database, tags : Array(String), excludes : Array(String), query : String?, hidden : Int64)
-      STDERR.puts(empty_message(tags, query, excludes))
+      STDERR.puts(Doma::TUI::Text.sanitize(empty_message(tags, query, excludes)))
       print_ttl_footer(hidden)
       # Only suggest for literal (non-glob) tag names that aren't in
       # the catalog at all. An empty AND intersection between two
       # known tags is a legitimate result, not a typo.
       if hint = SweepArgs.miss_hint(tags, db.tag_names)
-        STDERR.puts "  #{hint}"
+        Doma::Logger.detail(hint)
       end
       # First-run cue: an unfiltered, empty DB is almost always a
       # newcomer who just installed and ran `list` to see what doma
@@ -477,7 +477,9 @@ module Doma::CLI
     # spaces of indent without duplicating the column logic.
     private def render_row(e : Doma::Entry, ttl_by_id : Hash(Int64, Hash(String, Int64)), check_existence : Bool, color : Bool) : String
       short_str = color ? e.short_id.colorize(:dark_gray).to_s : e.short_id
-      path_str = color ? e.path.colorize(:cyan).to_s : e.path
+      # Sanitize before colorizing. `--paths` / `--json` keep the raw path.
+      shown = Doma::TUI::Text.sanitize(e.path)
+      path_str = color ? shown.colorize(:cyan).to_s : shown
       ttl_map = ttl_by_id[e.id]?
       tags_str = e.tags.map { |t| Doma::TagRenderer.render(t, ttl_map.try(&.[t]?), color) }.join(' ')
       marker = ""

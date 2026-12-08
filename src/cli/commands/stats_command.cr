@@ -2,6 +2,7 @@ require "option_parser"
 require "json"
 require "colorize"
 require "../../db/database"
+require "../../tui/text"
 require "../../utils/errors"
 require "../../utils/logger"
 require "../../utils/time_formatter"
@@ -128,7 +129,10 @@ module Doma::CLI
     private def render_paths(heading : String, empty_note : String, rows : Array({String, Int64}), color : Bool)
       return puts("#{heading} #{empty_note}") if rows.empty?
       puts heading
-      rows.each { |(path, at)| puts "  #{Doma::TimeFormatter.absolute(at)}  #{color ? path.colorize(:cyan).to_s : path}" }
+      rows.each do |(path, at)|
+        shown = Doma::TUI::Text.sanitize(path)
+        puts "  #{Doma::TimeFormatter.absolute(at)}  #{color ? shown.colorize(:cyan).to_s : shown}"
+      end
     end
   end
 end

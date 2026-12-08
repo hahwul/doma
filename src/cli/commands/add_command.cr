@@ -271,7 +271,7 @@ module Doma::CLI
         else
           Doma::Logger.error format_failure(path, ex, paths.size)
           if hint = ex.hint
-            STDERR.puts "  #{hint}"
+            Doma::Logger.detail(hint)
           end
         end
       end

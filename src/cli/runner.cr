@@ -125,8 +125,9 @@ module Doma
         end
       rescue ex : Doma::Error
         Doma::Logger.error ex.message || "unknown error"
+        ex.lines.each { |row| Doma::Logger.line(row) }
         if hint = ex.hint
-          STDERR.puts "  #{hint}"
+          Doma::Logger.detail(hint)
         end
         exit ex.exit_code
       rescue ex : OptionParser::InvalidOption | OptionParser::MissingOption

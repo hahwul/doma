@@ -378,9 +378,15 @@ describe "doma info" do
       run(["add", b, "-t", "shared"], {"DOMA_HOME" => home})
 
       # Both paths share the prefix "doma-info-multi" → 2 hits.
+      # The header, each candidate, and the hint stay on their own lines.
       r = run(["info", "doma-info-multi"], {"DOMA_HOME" => home})
       r[:status].exit_code.should eq(2)
-      r[:err].should contain("multiple matches")
+      err_lines = r[:err].lines
+      err_lines.size.should eq(4)
+      err_lines[0].should contain("multiple matches")
+      err_lines[0].should_not contain(File.basename(a))
+      err_lines[1..2].join("\n").should contain(File.basename(a))
+      err_lines[1..2].join("\n").should contain(File.basename(b))
     ensure
       FileUtils.rm_rf(a) if a
       FileUtils.rm_rf(b) if b
