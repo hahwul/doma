@@ -125,7 +125,7 @@ module Doma
         end
       rescue ex : Doma::Error
         Doma::Logger.error ex.message || "unknown error"
-        ex.lines.each { |row| Doma::Logger.line(row) }
+        ex.rows.each { |row| Doma::Logger.line(row) }
         if hint = ex.hint
           Doma::Logger.detail(hint)
         end

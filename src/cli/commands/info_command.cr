@@ -124,10 +124,10 @@ module Doma::CLI
     # just because the caller asked for JSON.
     private def emit_error_json(raw : String, ex : Doma::Error)
       message = ex.message || "not registered"
-      unless ex.lines.empty?
+      unless ex.rows.empty?
         message = String.build do |io|
           io << message
-          ex.lines.each { |row| io << '\n'; io << row }
+          ex.rows.each { |row| io << '\n'; io << row }
         end
       end
       payload = {
@@ -230,7 +230,7 @@ module Doma::CLI
       raise Doma::ValidationError.new(
         "multiple matches for '#{shown}':",
         "pick one with `doma info <short_id>` or narrow with `doma list #{shown}`",
-        lines: rows
+        rows: rows
       )
     end
 

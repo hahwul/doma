@@ -66,8 +66,8 @@ describe "human output strips directory control bytes" do
       out = disp(["doctor"], home)[:out]
       config_path = File.join(home, "config.yml")
       # Key sits after the 2-space indent, the 1-column marker, and a space.
-      home_line = out.lines.find { |line| line.size >= 8 && line[4, 4] == "home" }.not_nil!
-      config_line = out.lines.find { |line| line.size >= 10 && line[4, 6] == "config" }.not_nil!
+      home_line = out.lines.find! { |line| line.size >= 8 && line[4, 4] == "home" }
+      config_line = out.lines.find! { |line| line.size >= 10 && line[4, 6] == "config" }
       home_line.index(home).should eq(config_line.index(config_path))
     ensure
       FileUtils.rm_rf(home)
