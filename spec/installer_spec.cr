@@ -107,6 +107,16 @@ describe Doma::Installer do
       end
     end
 
+    it "does not append twice when both callers planned before the first install" do
+      with_temp_rc do |path|
+        first = stub_plan("zsh", path)
+        second = stub_plan("zsh", path)
+        Doma::Installer.install!(first).should eq(:installed)
+        Doma::Installer.install!(second).should eq(:already_installed)
+        File.read(path).scan(Doma::Installer::MARKER).size.should eq(1)
+      end
+    end
+
     it "adds a blank line separator when the file lacks a trailing newline" do
       with_temp_rc do |path|
         # Write without a trailing \n on purpose.

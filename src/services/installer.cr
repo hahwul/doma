@@ -89,19 +89,19 @@ module Doma
     # MARKER itself IS a comment though, so we test it before the
     # comment skip.
     private def installed?(rc : String) : Bool
-      return false unless File.exists?(rc)
-      File.each_line(rc) do |line|
-        stripped = line.lstrip
-        return true if stripped.includes?(MARKER)
-        next if stripped.empty? || stripped.starts_with?('#')
-        return true if stripped.includes?(INSTALL_SIGNATURE)
-      end
-      false
+      File.open(rc) { |file| installed?(file) }
     rescue IO::Error
       # Unreadable rc file: treat as not-installed; the append in
       # `install!` will surface its own (clean) error if the file is
       # genuinely inaccessible.
       false
+    end
+
+    private def installed?(file : File) : Bool
+      file.each_line.any? do |line|
+        stripped = line.lstrip
+        stripped.includes?(MARKER) || (!stripped.starts_with?('#') && stripped.includes?(INSTALL_SIGNATURE))
+      end
     end
 
     # Performs the rc-file append. Caller is expected to have prompted
@@ -110,12 +110,16 @@ module Doma
     def install!(plan : Plan) : Symbol
       return :already_installed if plan.already_installed
       Dir.mkdir_p(File.dirname(plan.rc_path))
-      # Preserve a blank line before the block when the file isn't
-      # already empty / newline-terminated, so the block doesn't fuse
-      # to whatever was written previously.
-      preamble = needs_separator?(plan.rc_path) ? "\n" : ""
-      File.open(plan.rc_path, "a") do |f|
-        f.print preamble
+      File.open(plan.rc_path, "a+") do |f|
+        f.flock_exclusive
+        # Another installer may have written while this caller was prompting.
+        f.rewind
+        return :already_installed if installed?(f)
+
+        if f.size > 0
+          f.seek(-1, IO::Seek::End)
+          f.print '\n' if f.read_byte != 0x0a
+        end
         f.puts plan.block
       end
       :installed
@@ -123,16 +127,6 @@ module Doma
       raise Doma::Error.new(
         "cannot write shell integration to #{plan.rc_path}: #{ex.message}"
       )
-    end
-
-    private def needs_separator?(path : String) : Bool
-      return false unless File.file?(path)
-      size = File.size(path)
-      return false if size == 0
-      File.open(path, "r") do |f|
-        f.seek(size - 1)
-        f.read_byte != 0x0a # '\n'
-      end
     end
   end
 end
