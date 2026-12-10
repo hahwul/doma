@@ -1,10 +1,8 @@
 +++
 title = "Pipelines"
-description = "Compose doma with xargs, jq, and the rest of your shell toolbox."
+description = "Pass doma paths and tags to shell loops, xargs, and jq."
 weight = 7
 +++
-
-doma is designed as a path source — most commands have a flag that emits a parseable form.
 
 ## Output modes for `list`
 
@@ -17,7 +15,7 @@ doma is designed as a path source — most commands have a flag that emits a par
 
 `-0` implies `--paths`.
 
-## Common shapes
+## Pipeline examples
 
 ### while-read loop
 
@@ -54,8 +52,8 @@ doma tags -0 | xargs -0 ...           # NUL-separated
 doma tags --json | jq -r '.[] | select(.count > 5) | .name'
 ```
 
-## What doesn't compose
+## Selecting paths in scripts
 
-`doma list --pick` is interactive when there's more than one match. In a pipeline it falls back to first-match with a stderr advisory — for deterministic resolution pass `--first`, narrow the filter, or skip `--pick` and select yourself with `list --paths`.
+With multiple matches and no terminal on stdin, `doma list --pick` exits with code 4 by default. Narrow the filter to one directory or pass `--first` to select the first match in sort order. Use `--paths` to return every match.
 
-`doma run` produces decorated stderr that's hard to parse; for machine-readable per-directory results, drive the loop yourself.
+Use [`doma run --json`](../run/) to capture stdout, stderr, and the exit code for each directory.

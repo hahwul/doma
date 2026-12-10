@@ -4,13 +4,13 @@ description = "How AI coding agents (Claude Code, Codex, Cursor, Gemini CLI, …
 weight = 4
 +++
 
-doma is a clean **path source** for the rest of your shell — and that includes AI coding agents. Instead of asking the user to re-state every project they want operated on, an agent that knows about doma can pull a precise list with one command.
+doma lets a coding agent look up project directories by the tags you've assigned to them.
 
-## What it looks like in practice
+## Find the projects for a request
 
 > **You:** Update the Crystal version to 1.20 in CI for all my Crystal projects.
 
-The agent doesn't have to guess which repos qualify or scan the filesystem. It probes doma:
+The agent checks which tag matches "Crystal projects", then lists directories with that tag.
 
 ```bash
 $ doma tags --names | grep -i crystal
@@ -22,9 +22,7 @@ $ doma list -t crystal --paths
 /Users/me/Projects/cr-utils
 ```
 
-…then iterates with its own `Read` / `Edit` / `Bash` tools across exactly the directories you've already curated under that tag. No "did you mean…?", no scanning `~/Projects` for `shard.yml`.
-
-The same shape applies to *"run tests across my work projects"*, *"bump dependencies in everything I marked for review last week"*, *"open the most-recently used Crystal repo in my editor"*. Whatever shape your tags already have, that's the shape the agent operates in.
+The agent can then edit the CI config in each returned directory. The same lookup works for requests such as "run tests across my work projects" or "open my most recently used Crystal repo".
 
 ## Installing the skill
 

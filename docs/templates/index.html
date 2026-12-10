@@ -60,9 +60,9 @@
                             Put your directories on the cutting board.
                         </h1>
                         <p class="hero-sub">
-                            doma is a workbench for sets of project
-                            directories. Label them once, then check or run a
-                            whole label at a time.
+                            Tag your project directories, then check Git
+                            status or run a command across every directory
+                            with the same tag.
                         </p>
                         <div class="hero-actions">
                             <a href="{{ base_url }}/start/" class="btn">Read the docs</a>
@@ -95,35 +95,33 @@
                         <li>
                             <h3>Label</h3>
                             <p>
-                                Tag a directory with whatever makes sense: a
-                                language, a client, this week's spike. Tags
-                                can expire on their own.
+                                Group directories by language, client, or
+                                task. Set an expiration for temporary tags.
                             </p>
                             <code>doma add . -t crystal -t work</code>
                         </li>
                         <li>
                             <h3>Look</h3>
                             <p>
-                                See every repo under a label at once: branch,
-                                ahead and behind, uncommitted files, stashes,
-                                last commit.
+                                Check the branch, uncommitted changes,
+                                upstream differences, stashes, and last
+                                commit age for each tagged repository.
                             </p>
                             <code>doma status work</code>
                         </li>
                         <li>
                             <h3>Run</h3>
                             <p>
-                                Run a command in each one. Whatever fails is
-                                listed again at the end.
+                                Run a command in each matching directory.
+                                Failed commands appear in the summary.
                             </p>
                             <code>doma run work --parallel -- git fetch</code>
                         </li>
                         <li>
                             <h3>Retry</h3>
                             <p>
-                                Sets like <code>@failed</code> and
-                                <code>@dirty</code> are worked out when you
-                                ask, so you only redo what needs it.
+                                Use <code>@failed</code> to retry the command
+                                in directories that failed the previous run.
                             </p>
                             <code>doma run @failed -- make test</code>
                         </li>

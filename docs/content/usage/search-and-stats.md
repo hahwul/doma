@@ -17,7 +17,7 @@ doma list auth                # any path/tag containing "auth"
 doma list -t crystal auth     # crystal-tagged AND containing "auth"
 ```
 
-Path/basename hits show up regardless of tag state; tag-name hits skip expired rows.
+A matching path or basename appears even if its tags have expired. Tag names match only while the tag is active by default.
 
 ## Glob filtering on tags
 
@@ -44,7 +44,7 @@ doma tags --names             # just the names (one per line, scriptable)
 doma tags --tree              # group by `/` prefix
 ```
 
-`tags` and `tags --tree` leave out *name tags*: a tag on exactly one directory that equals that directory's basename, which is what `--auto-tag` produces. They alias one path rather than group a set, so they'd otherwise bury the tags that do. A footer counts what was hidden; `--all` shows them. The heuristic can't tell a hand-typed `-t api` on `~/work/api` from an auto-tag, so that one is hidden too. `--names`, `-0`, `--json`, and `stats` always count every tag, so completion and scripts are unaffected.
+`tags` and `tags --tree` hide a tag when it applies to exactly one directory and matches that directory's basename. For example, an `api` tag used only on `~/work/api` is hidden whether you added it by hand or used `--auto-tag`. The footer shows how many tags were hidden. Pass `--all` to show them. `--names`, `-0`, `--json`, and `doma stats` include these tags by default.
 
 `--tree` groups hierarchically:
 
@@ -68,4 +68,4 @@ doma stats
 - Most recently *added* paths (`--recent N`).
 - Most recently *used* paths via `cd` frecency (`--used N`).
 
-`--json` emits the same data structured.
+`--json` returns these statistics as JSON.

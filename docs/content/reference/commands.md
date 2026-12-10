@@ -27,7 +27,7 @@ weight = 1
 | `doctor` | Check the install (paths, config, DB). |
 | `version` / `help` | Show version / help. |
 
-`doma cd <tag>` lives in the shell wrapper from `setup install`, not in the binary.
+Run `doma setup install` to enable `doma cd <tag>` in your shell.
 
 ## Global flags
 
@@ -38,7 +38,7 @@ weight = 1
 | `--no-color` | Force color off. |
 | `--color` | Force color on (defaults to TTY auto-detect). |
 
-`NO_COLOR` env is honored automatically.
+doma honors the `NO_COLOR` environment variable by default.
 
 ## `add`
 
@@ -82,7 +82,7 @@ doma prune (--gone | --expired) [--hard]
 ```
 
 - `--gone`: remove entries whose path no longer exists (snapshotted to trash for 7 days; recover with `doma trash list` / `doma trash restore <id>`).
-- `--expired`: drop tag rows whose TTL has elapsed and GC any tags left orphaned.
+- `--expired`: Remove expired tag assignments and delete any tag names that are no longer used.
 - `--hard`: skip the trash on `--gone`.
 
 The two flags are mutually exclusive.
@@ -121,7 +121,7 @@ doma info [<path-or-short-id>] [--json]
 
 Defaults to `.`. Accepts either a path or a short_id (full or unique prefix). Prints short_id, canonical path, tags (with TTL or `~expired` suffix), `created_at`, `last_used_at`, and an `exists` check. Exits 3 when not registered. If the entry is in the trash, surfaces the trash short_id and a restore hint.
 
-With `--json`, *every* outcome is a JSON object on stdout — a hit is `{"found": true, …}`, a miss is `{"found": false, "input", "error", "hint"}` — so a caller can branch on `found` instead of parsing stderr. Exit codes are unchanged (3 for a miss, 2 for an ambiguous bare-name match).
+With `--json`, stdout contains a JSON object. A match has `"found": true`. A missing or ambiguous match has `"found": false` and includes the input, error, and hint. The command exits with code 3 for a missing entry or code 2 for an ambiguous bare name.
 
 ## `run`
 
@@ -135,7 +135,7 @@ doma run (<tag> | -t TAG)... [-x TAG]... [--fail-fast] [--parallel [--jobs N]] [
 Dynamic sets work wherever a tag does, in `list`, `run`, and `status`: `@failed` (directories that failed the last `doma run`), `@dirty` (git repos with uncommitted changes), `@ahead` (ahead of the upstream; a branch with no upstream is not a member), `@behind` (behind the upstream as of the last fetch — doma never fetches), and `@unreleased` (commits since the nearest tag; a repo with no tags is not a member). An unknown `@name` exits 2. Shell completion offers the sets after `-t`, `-x`, and the positional tag of `run` / `status`.
 
 - `--jobs N`: cap concurrency under `--parallel` (default: CPU count).
-- `--no-header`: drop the `▶`/`✓` chrome; failures still surface.
+- `--no-header`: Hide directory headers and success markers. Failures still appear on stderr.
 - `-n`, `--dry-run`: print the target directories without running anything.
 - `--json`: capture each directory's streams and emit one row per directory — `{"path", "exit_code", "stdout", "stderr", "dry_run"}` — in stable input order even under `--parallel`. Implies `--no-header`. See [Bulk run](../../usage/run/).
 
@@ -203,7 +203,7 @@ Reports paths (home / config / DB), config-file status, and database stats (dire
 
 ## Exit codes
 
-Each failure class has its own code, so scripts can branch on the status rather than match against error text (which is human-facing and may be reworded between releases).
+Use the exit code to handle failures in scripts. Error messages may change between releases.
 
 | Code | Means | Typical cause |
 |---|---|---|
@@ -217,6 +217,6 @@ Each failure class has its own code, so scripts can branch on the status rather 
 | 130 | Cancelled | Ctrl-C in an interactive picker |
 | 141 | Broken pipe | the reader closed early, e.g. `doma list \| head -1` |
 
-An empty result is a **success**, not an error: `doma list -t nothing` exits 0 with a one-line note on stderr (and `[]` on stdout under `--json`). Check for empty output before iterating rather than relying on the exit code.
+`doma list -t nothing` exits with code 0 when no directories match. It prints a note to stderr, or returns `[]` on stdout with `--json`. To check whether there are results, read the output.
 
-Destructive commands that can't be undone — `rm --hard`, `prune --gone --hard`, `import --replace`, `trash empty` — exit 1 rather than proceeding when stdin isn't a TTY and neither `-y`/`--yes` nor `DOMA_YES=1` was given. An unattended caller has no other way to signal consent.
+`rm --hard`, `prune --gone --hard`, `import --replace`, and `trash empty` require confirmation. In a non-interactive session, they exit with code 1 unless you pass `-y` or `--yes`, or set `DOMA_YES=1`.

@@ -1,4 +1,4 @@
 +++
 title = "doma"
-description = "A workbench for sets of project directories — put them on the cutting board"
+description = "Tag project directories, check Git status, and run commands across related projects."
 +++

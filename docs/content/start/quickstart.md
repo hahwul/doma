@@ -1,10 +1,8 @@
 +++
 title = "Quickstart"
-description = "Tag a directory, inspect it, navigate to it, and operate on the whole pile."
+description = "Tag a directory, find it again, and run a command in every directory with the same tag."
 weight = 2
 +++
-
-A short tour of the commands you'll actually use day-to-day.
 
 ## 1. Tag a directory
 
@@ -15,7 +13,7 @@ doma add . -t crystal -t cli
 
 `add` defaults to the current directory when you don't pass a path. Tags can repeat (`-t a -t b`) or be comma-separated (`-t a,b`).
 
-## 2. List what's on the board
+## 2. List tracked directories
 
 ```bash
 doma list
@@ -27,7 +25,7 @@ You'll see one line per directory:
 0dc0db9  /Users/me/Projects/doma   #cli #crystal
 ```
 
-The first column (`0dc0db9`) is a stable short_id. The path is the canonical real path (symlinks resolved). Tags follow as `#name`.
+Each line shows the directory's short ID, its absolute path with symlinks resolved, and its tags prefixed with `#`.
 
 ## 3. Check what you've tagged
 
@@ -36,7 +34,7 @@ doma info               # current directory's tags, TTLs, last-used
 doma tags               # every tag with its usage count
 ```
 
-`doma info` answers "did I tag this? with what?" without opening `list` and squinting. `doma tags --tree` groups names by `/` prefix when you've started using hierarchical tags like `work/proj-a`.
+`doma info` shows the tags for the current directory. Use `doma tags --tree` to group tags such as `work/proj-a` and `work/proj-b` under `work/`.
 
 ## 4. Jump back to it
 
@@ -44,9 +42,9 @@ doma tags               # every tag with its usage count
 doma cd crystal
 ```
 
-Multiple matches open an interactive picker — type to filter, ↑↓ to move, Enter to pick. `doma cd` needs the shell wrapper, so run `doma setup install` once if you haven't yet (see [Shell integration](../shell-integration/)).
+If several directories match, type in the picker to filter them, use the arrow keys to move, and press Enter to select. Run `doma setup install` to enable `doma cd` in your shell. See [Shell integration](../shell-integration/).
 
-## 5. Operate on every dir under a tag
+## 5. Run a command in every matching directory
 
 ```bash
 doma run crystal --parallel -- shards build
@@ -60,10 +58,10 @@ For custom loops, `doma list -t crystal --paths` gives you one path per line (us
 doma mark spike
 ```
 
-Shorthand for `doma add . -t spike --tmp` — tags the current directory with a 7-day TTL. Expired tags drop out of `list` automatically.
+`doma mark spike` is shorthand for `doma add . -t spike --tmp`. After seven days, the directory stops matching the `spike` tag in `doma list` by default.
 
 ## Where to go next
 
-- [Shell integration](../shell-integration/) — make `doma cd` actually change directory
+- [Shell integration](../shell-integration/) — enable `doma cd` in your shell
 - [Tagging directories](../../usage/tagging/) — auto-tags, git remote derivation, glob filters
-- [Pipelines](../../usage/pipelines/) — composing doma with `xargs`, `jq`, and friends
+- [Pipelines](../../usage/pipelines/) — use doma with `xargs` and `jq`

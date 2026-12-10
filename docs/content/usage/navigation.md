@@ -4,9 +4,9 @@ description = "Resolve a tagged directory to a single path with list --pick, the
 weight = 2
 +++
 
-`doma list --pick` resolves a filtered set down to a single path on stdout. The shell wrapper installed by [`doma setup install`](../../start/shell-integration/) builds `doma cd <tag>` on top of it.
+`doma list --pick` selects one matching directory and prints its path to stdout. The [shell wrapper](../../start/shell-integration/) uses the same selection rules for `doma cd <tag>`.
 
-## The primitive
+## Select one directory
 
 ```bash
 doma list -t crystal --pick     # one path on stdout (interactive if TTY)
@@ -18,14 +18,14 @@ Resolution rules:
 
 - **Single match** → that path is printed.
 - **Multiple matches + TTY** → built-in picker opens.
-- **Multiple matches + non-TTY** → exit code 4 (ambiguous). Pass `--first` (or `doma config set selector first`) to take the first match in sort order (most-recent by default) instead, with a stderr advisory.
+- **Multiple matches without a TTY** return exit code 4 by default. Pass `--first` or run `doma config set selector first` to pick the first result in sort order. The default order is most recently used first. When doma picks the first of several matches, it warns on stderr unless you use `--quiet`.
 - **Zero matches** → exit code 3, NotFound error.
 
-When the input *looks like a path* (`/var`, `~/Downloads`, `./src`), the miss hint steers you to `doma add` instead of an unrelated tag.
+If a path such as `~/Downloads` is unregistered and nothing matches, doma suggests registering it with `doma add`.
 
 ## The picker
 
-The picker is the same finder as `doma tui`, opened over just the matching directories:
+The picker uses the `doma tui` finder and shows only matching directories.
 
 ```
 ▌ /Users/me/Projects/doma         #cli #crystal
@@ -49,7 +49,7 @@ doma list -t crystal --pick --query auth  # pre-filter the picker
 
 ## Frecency
 
-Every successful `--pick` updates `last_used_at` on the chosen directory. That feeds:
+Every successful `--pick` updates `last_used_at` on the chosen directory. This timestamp determines the order of the following results.
 
 1. The picker's default order (most-recent first).
 2. `doma list --by recent`.
