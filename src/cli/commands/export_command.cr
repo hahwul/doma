@@ -47,10 +47,18 @@ module Doma::CLI
 
       Doma::Database.open do |db|
         if raw = output
-          path = Doma::Validator.canonicalize(raw)
-          validate_output_path!(path)
-          if File.exists?(path) && !File.file?(path)
-            # A device or pipe (`-o /dev/stdout`) can't take a temp file
+          expanded = Doma::Validator.expand_home(raw)
+          stream = case expanded
+                   when "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1" then STDOUT
+                   when "/dev/stderr", "/dev/fd/2", "/proc/self/fd/2" then STDERR
+                   end
+          path = Doma::Validator.canonicalize(expanded)
+          validate_output_path!(path, output_info: stream.try(&.info))
+          if stream
+            # Use the open descriptor even if a shell redirected it to a file.
+            io_error { Doma::Exporter.write(db, format, stream, portable) }
+          elsif File.exists?(path) && !File.file?(path)
+            # A device or pipe can't take a temp file
             # beside it or be renamed over: write straight through, and
             # keep the success line out of what may be the data stream.
             io_error { File.open(path, "w") { |f| Doma::Exporter.write(db, format, f, portable) } }
@@ -59,6 +67,7 @@ module Doma::CLI
             Doma::Logger.success "exported to #{path}"
           end
         else
+          validate_database_overlap!("/dev/stdout", STDOUT.info)
           Doma::Exporter.write(db, format, STDOUT, portable)
         end
       end
@@ -67,7 +76,7 @@ module Doma::CLI
     # Catch the obviously-bad output paths up front with a clean
     # ValidationError, so the user gets "output path is a directory"
     # instead of the raw rename/open error the runtime would surface.
-    private def validate_output_path!(path : String)
+    private def validate_output_path!(path : String, *, output_info : File::Info? = nil)
       if Doma::Validator.directory?(path)
         raise Doma::ValidationError.new("output path is a directory: #{path}")
       end
@@ -76,8 +85,11 @@ module Doma::CLI
         raise Doma::ValidationError.new("output directory does not exist: #{parent}")
       end
 
+      validate_database_overlap!(path, output_info || File.info?(path))
+    end
+
+    private def validate_database_overlap!(path : String, output_info : File::Info?)
       database = Doma::Validator.canonicalize(Doma::Config.db_path)
-      output_info = File.info?(path)
       # Compare the files too, since a case-insensitive filesystem can
       # resolve a differently spelled path to the same database file.
       {database, "#{database}-wal", "#{database}-shm", "#{database}-journal"}.each do |protected_path|

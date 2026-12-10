@@ -90,6 +90,24 @@ describe "bug hunt round 1" do
     end
   end
 
+  it "exports to redirected stdout without replacing or truncating its file" do
+    pending! "binary not built" unless File.exists?(R1_BIN)
+    with_r1_dir do |dir, home|
+      r1(["add", dir, "-t", "keep"], home)[:status].success?.should be_true
+      path = File.join(dir, "capture")
+      File.write(path, "previous output\n")
+      File.open(path, "a") do |stream|
+        result = Process.run(R1_BIN, ["export", "-o", "/dev/stdout"], env: {"DOMA_HOME" => home}, output: stream)
+        result.success?.should be_true
+        stream.info.same_file?(File.info(path)).should be_true
+      end
+      lines = File.read_lines(path)
+      lines.first.should eq("previous output")
+      JSON.parse(lines[1])["entries"].as_a.first["tags"].as_a.first.as_s.should eq("keep")
+      lines.size.should eq(2)
+    end
+  end
+
   it "refuses to export over the active database or its sidecars" do
     pending! "binary not built" unless File.exists?(R1_BIN)
     with_r1_dir do |dir, home|
@@ -103,6 +121,15 @@ describe "bug hunt round 1" do
         result = r1(["export", "-o", target], home, env: env)
         result[:status].exit_code.should eq(2)
         result[:err].should contain("output path overlaps the active database")
+      end
+
+      [["export"], ["export", "-o", "/dev/stdout"]].each do |args|
+        File.open(db_path, "a") do |stream|
+          err = IO::Memory.new
+          result = Process.run(R1_BIN, args, env: {"DOMA_HOME" => home}.merge(env), output: stream, error: err)
+          result.exit_code.should eq(2)
+          err.to_s.should contain("output path overlaps the active database")
+        end
       end
 
       result = r1(["list", "--json"], home, env: env)
