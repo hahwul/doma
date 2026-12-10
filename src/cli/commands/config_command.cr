@@ -252,7 +252,7 @@ module Doma::CLI
       end
     end
 
-    private def update_file(key : String, value : String | Bool | Nil) : Bool
+    private def update_file(key : String, value : (String | Bool)?) : Bool
       Doma::Config.ensure_home!
       path = Doma::Config.config_path
       # Write through a symlinked config (dotfiles) instead of replacing
