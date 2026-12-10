@@ -45,6 +45,24 @@ describe "Database#rename_tag" do
     end
   end
 
+  it "rechecks the source name after a concurrent transaction renames it" do
+    bin = File.expand_path("../bin/doma", __DIR__)
+    pending! "binary not built" unless File.exists?(bin)
+    with_temp_db do |db|
+      db.add(Dir.current, ["original"])
+      err = IO::Memory.new
+      child = db.transaction do |cnn|
+        cnn.exec("UPDATE tags SET name = 'new-owner' WHERE name = 'original'")
+        process = Process.new(bin, %w[rename original incorrect], error: err)
+        sleep 250.milliseconds
+        process
+      end
+      child.as(Process).wait.exit_code.should eq(3)
+      err.to_s.should contain("tag not found: original")
+      db.tag_names.should eq(["new-owner"])
+    end
+  end
+
   it "validates the new tag name" do
     with_temp_db do |db|
       db.add(Dir.current, ["crystal"])

@@ -254,18 +254,24 @@ class Doma::Database
     old_name = old_name.strip
     cleaned = Validator.tag!(new_name)
 
-    old_id = @db.query_one?("SELECT id FROM tags WHERE name = ?", old_name, as: Int64)
-    unless old_id
-      raise NotFoundError.new(
-        "tag not found: #{old_name}",
-        hint: Suggester.hint_for(old_name, tag_names)
-      )
-    end
-    return :noop if cleaned == old_name
-
     result = :renamed
     @db.transaction do |tx|
       cnn = tx.connection
+      # The source name can change while this connection waits for the
+      # writer lock. Resolve it only after the transaction starts.
+      old_id = cnn.query_one?("SELECT id FROM tags WHERE name = ?", old_name, as: Int64)
+      unless old_id
+        known = cnn.query_all("SELECT name FROM tags ORDER BY name", as: String)
+        raise NotFoundError.new(
+          "tag not found: #{old_name}",
+          hint: Suggester.hint_for(old_name, known)
+        )
+      end
+      if cleaned == old_name
+        result = :noop
+        next
+      end
+
       existing = cnn.query_one?("SELECT id FROM tags WHERE name = ?", cleaned, as: Int64)
       if existing
         # Re-point every old-tag row at the new tag, carrying the
