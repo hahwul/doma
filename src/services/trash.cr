@@ -1,6 +1,7 @@
 require "file_utils"
 require "json"
 require "../db/database"
+require "../utils/atomic_file"
 require "../utils/config"
 require "../utils/errors"
 require "../utils/logger"
@@ -87,7 +88,7 @@ module Doma
       return if additions.empty?
       with_lock do
         recoverable_entries(prune: true) if prune
-        File.open(file_path, "a+") do |io|
+        File.open(file_path, "a+", perm: 0o600) do |io|
           # A previous partial write may have left no record separator.
           if io.size > 0
             io.seek(-1, IO::Seek::End)
@@ -250,7 +251,7 @@ module Doma
       Doma::Config.ensure_home!
       lock_path = File.join(Doma::Config.home, "trash.lock")
       lock_file = begin
-        File.open(lock_path, "w")
+        File.open(lock_path, "a", perm: 0o600)
       rescue ex : File::Error
         return yield if read_only
         raise Doma::ConfigError.new("cannot use trash in #{Doma::Config.home}: #{ex.message}")
@@ -318,11 +319,9 @@ module Doma
         return
       end
       Doma::Config.ensure_home!
-      tmp = "#{path}.tmp"
-      File.open(tmp, "w") do |io|
+      AtomicFile.write(path) do |io|
         entries.each { |e| io.puts e.to_json }
       end
-      File.rename(tmp, path)
     end
 
     # Removes at most one matching line: two `rm`s of the same path in

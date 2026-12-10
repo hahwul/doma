@@ -131,6 +131,13 @@ module Doma::CLI
           Doma::Logger.warn "skipped #{path} (its parent failed to clone)"
           next
         end
+        # A previous checkout may have introduced a symlink in this path.
+        # Keep the clone at the canonical destination recorded by the import.
+        unless Doma::Validator.canonicalize(path) == path
+          failed << path
+          Doma::Logger.warn "skipped #{path} (its destination changed since import)"
+          next
+        end
         Doma::Logger.info "cloning #{remote} → #{path}"
         # The URL comes from a file: `--` keeps it from being read as an
         # option, and `ext::` (run-a-command transport) stays off even if

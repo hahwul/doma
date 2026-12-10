@@ -77,6 +77,7 @@ doma status --jobs 4
 ```
 
 `status` needs `git` on `PATH` and exits with an error if it cannot find it.
+Repository checks disable Git's file-system monitor. Git still reads repository configuration, so run checks in repositories you trust.
 
 ## Scripting
 
