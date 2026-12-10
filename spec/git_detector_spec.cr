@@ -51,6 +51,28 @@ describe Doma::GitDetector do
       with_fake_repo("../bare/proj.git") { |dir| Doma::GitDetector.origin_url(dir).should be_nil }
     end
 
+    it "reads a case-insensitive section and key while keeping the remote name case-sensitive" do
+      with_fake_repo(nil) do |dir|
+        File.write(File.join(dir, ".git", "config"), <<-CFG)
+          [remote "Origin"]
+            url = https://example.com/wrong.git
+          [Remote "origin"] ; primary checkout
+            URL = https://example.com/right.git
+          CFG
+        Doma::GitDetector.origin_url(dir).should eq("https://example.com/right.git")
+      end
+    end
+
+    it "strips inline comments without discarding quoted characters" do
+      with_fake_repo("https://github.com/team/repo.git # clone URL") do |dir|
+        Doma::GitDetector.origin_url(dir).should eq("https://github.com/team/repo.git")
+        Doma::GitDetector.detect(dir).to_tags.should eq(["github", "repo"])
+      end
+      with_fake_repo(%q("/tmp/project #1; mirror\\name.git" ; local checkout)) do |dir|
+        Doma::GitDetector.origin_url(dir).should eq("/tmp/project #1; mirror\\name.git")
+      end
+    end
+
     it "gives a worktree / submodule (`.git` file) no remote" do
       with_fake_repo("git@github.com:me/proj.git") do |dir|
         linked = File.tempname("doma-git-linked")

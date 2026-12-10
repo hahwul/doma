@@ -121,16 +121,36 @@ module Doma
       File.each_line(cfg) do |line|
         stripped = line.strip
         if stripped.starts_with?('[')
-          in_origin = stripped == "[remote \"origin\"]"
+          in_origin = stripped.matches?(/\A\[(?i:remote)[ \t]+"origin"\][ \t]*(?:[#;].*)?\z/)
           next
         end
         next unless in_origin
         # Exact key (not `urlx`), and git allows the value quoted.
-        key, _, value = stripped.partition('=')
-        value = value.strip.strip('"')
-        return value if key.strip == "url" && !value.empty?
+        key, separator, raw = stripped.partition('=')
+        next if separator.empty? || key.strip.downcase != "url"
+
+        if value = config_value(raw)
+          return value unless value.empty?
+        end
       end
       nil
+    end
+
+    # A comment starts outside double quotes. Strip whitespace around the
+    # value before decoding quotes and escapes so quoted spaces survive.
+    private def config_value(raw : String) : String?
+      match = raw.match(/\A((?:[^"#;\\]|"(?:[^"\\]|\\[ntb"\\])*"|\\[ntb"\\])*)(?=[#;]|\z)/)
+      return unless match
+
+      match[1].strip.gsub(/"|\\[ntb"\\]/) do |token|
+        case token
+        when %(")   then ""
+        when %q(\n) then "\n"
+        when %q(\t) then "\t"
+        when %q(\b) then "\b"
+        else             token[1..]
+        end
+      end
     end
 
     # Handles the three forms commonly seen in `.git/config`:
