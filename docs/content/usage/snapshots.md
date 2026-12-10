@@ -15,6 +15,8 @@ doma export --json -o doma.json        # to a file (atomic write)
 doma export --portable -o doma.json    # for another machine (see below)
 ```
 
+When `-o` writes a regular file, doma gives the snapshot owner-only permissions.
+
 The output:
 
 ```json
@@ -65,7 +67,7 @@ doma import doma.json --clone             # register, then git clone what isn't 
 doma import doma.json --clone --dry-run   # show what would be cloned
 ```
 
-After import, doma clones entries that have a `remote` and a missing or empty destination. It clones them one at a time, with parent paths first. If a clone fails, doma reports the failure, skips entries nested under that path, and continues with the others. The command exits with code 1 and keeps the imported entries registered.
+After import, doma clones entries that have a `remote` and a missing or empty destination. It clones them one at a time, with parent paths first. If a destination starts resolving to a different path during import, doma treats that clone as failed. For each failure, doma reports it, skips entries nested under that path, and continues with the others. The command exits with code 1 and keeps the imported entries registered.
 
 Without `--clone`, import tells you how many entries could have been cloned.
 

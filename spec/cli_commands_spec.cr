@@ -2613,6 +2613,25 @@ describe "doma export --portable / import --clone" do
 end
 
 describe "doma status" do
+  it "disables Git's file-system monitor for status probes" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    pending! "git not on PATH" unless STATUS_GIT_OK
+    with_home do |home|
+      repo = File.join(home, "project")
+      Dir.mkdir(repo)
+      git_in(repo, ["init", "-q"]).success?.should be_true
+      env = {"DOMA_HOME" => home}
+      run(["add", repo, "-t", "proj"], env)[:status].exit_code.should eq(0)
+
+      trace = File.join(home, "git-trace.jsonl")
+      result = run(["status", "proj"], env.merge({"GIT_TRACE2_EVENT" => trace}))
+      result[:status].exit_code.should eq(0)
+      argv = File.read_lines(trace).map { |line| JSON.parse(line) }
+        .find! { |event| event["event"].as_s == "start" }["argv"].as_a.map(&.as_s)
+      argv.should contain("core.fsmonitor=")
+    end
+  end
+
   it "renders clean / non-git rows and a summary across a tagged set" do
     pending! "binary not built" unless File.exists?(DOMA_BIN)
     pending! "git not on PATH" unless STATUS_GIT_OK

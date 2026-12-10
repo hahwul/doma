@@ -73,11 +73,13 @@ module Doma
     #
     # `--no-optional-locks`: a status probe must not take index.lock and
     # rewrite the index under the user's own concurrent git commands.
+    # Clear the monitor configuration. Older Git treats even "false" as
+    # a hook path, so the override must be empty.
     private def capture(path : String, args : Array(String)) : String?
       output = IO::Memory.new
       status = Process.run(
         "git",
-        args: ["--no-optional-locks", "-C", path] + args,
+        args: ["--no-optional-locks", "-c", "core.fsmonitor=", "-C", path] + args,
         output: output,
         error: Process::Redirect::Close,
         input: Process::Redirect::Close,

@@ -1,4 +1,5 @@
 require "option_parser"
+require "../../utils/atomic_file"
 require "../../db/database"
 require "../../services/exporter"
 require "../../utils/errors"
@@ -63,7 +64,9 @@ module Doma::CLI
             # keep the success line out of what may be the data stream.
             io_error { File.open(path, "w") { |f| Doma::Exporter.write(db, format, f, portable) } }
           else
-            write_atomic(db, format, path, portable)
+            io_error do
+              Doma::AtomicFile.write(path) { |file| Doma::Exporter.write(db, format, file, portable) }
+            end
             Doma::Logger.success "exported to #{path}"
           end
         else
@@ -96,18 +99,6 @@ module Doma::CLI
         if path == protected_path || (output_info && File.info?(protected_path).try(&.same_file?(output_info)))
           raise Doma::ValidationError.new("output path overlaps the active database: #{path}")
         end
-      end
-    end
-
-    # Atomic write via temp + rename so a crashed export never leaves a
-    # half-written file in place of a previous good snapshot.
-    private def write_atomic(db : Doma::Database, format : Doma::Exporter::Format, path : String, portable : Bool)
-      tmp = "#{path}.#{Process.pid}.tmp"
-      io_error do
-        File.open(tmp, "w") { |f| Doma::Exporter.write(db, format, f, portable) }
-        File.rename(tmp, path)
-      ensure
-        File.delete?(tmp)
       end
     end
 

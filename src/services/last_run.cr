@@ -1,4 +1,5 @@
 require "json"
+require "../utils/atomic_file"
 require "../utils/config"
 require "../utils/logger"
 
@@ -16,9 +17,7 @@ module Doma
     # Bookkeeping must never fail the sweep it records.
     def save(failed : Array(String)) : Nil
       Config.ensure_home!
-      tmp = "#{path}.#{Process.pid}.tmp"
-      File.write(tmp, failed.to_json)
-      File.rename(tmp, path)
+      AtomicFile.write(path) { |file| failed.to_json(file) }
     rescue ex
       Logger.debug "could not record last run: #{ex.message}"
     end

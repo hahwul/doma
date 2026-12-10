@@ -1,4 +1,5 @@
 require "option_parser"
+require "../../utils/atomic_file"
 require "yaml"
 require "../../utils/config"
 require "../../utils/errors"
@@ -274,14 +275,7 @@ module Doma::CLI
     end
 
     private def write_file(path : String, settings : Doma::Settings)
-      # Write atomically so a crash mid-write doesn't truncate the file.
-      tmp = "#{path}.#{Process.pid}.tmp"
-      begin
-        File.write(tmp, settings.to_yaml)
-        File.rename(tmp, path)
-      ensure
-        File.delete?(tmp)
-      end
+      Doma::AtomicFile.write(path) { |file| settings.to_yaml(file) }
       # Invalidate the memoized Settings so later reads see the new values.
       Doma::Settings.current = nil
     end

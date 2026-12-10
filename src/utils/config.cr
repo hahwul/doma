@@ -61,7 +61,7 @@ module Doma
           "DOMA_HOME points at a file, not a directory: #{target}"
         )
       end
-      FileUtils.mkdir_p(target)
+      FileUtils.mkdir_p(target, mode: 0o700)
     rescue ex : ConfigError
       raise ex
     rescue ex
