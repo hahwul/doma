@@ -93,9 +93,7 @@ module Doma::CLI
       validate_key!(key)
       coerced = coerce(key, raw)
 
-      settings, _ = load_for_write(key)
-      settings[key] = coerced
-      write_file(settings)
+      update_file(key, coerced)
       Doma::Logger.success "set #{key} = #{coerced}"
     end
 
@@ -104,12 +102,10 @@ module Doma::CLI
       reject_extra!(args)
       validate_key!(key)
       settings, repaired = load_for_write(key)
-      if settings[key].nil? && !repaired
-        Doma::Logger.info "#{key} was not set (already default)"
-      else
-        settings[key] = nil
-        write_file(settings)
+      if (!settings[key].nil? || repaired) && update_file(key, nil)
         Doma::Logger.success "unset #{key}"
+      else
+        Doma::Logger.info "#{key} was not set (already default)"
       end
     end
 
@@ -240,11 +236,10 @@ module Doma::CLI
     # strict load (`selector: bogus`), so on failure retry with that key
     # dropped. Returns whether that repair happened; any other breakage
     # re-raises the original error.
-    private def load_for_write(key : String) : {Doma::Settings, Bool}
-      {load_file, false}
+    private def load_for_write(key : String, path : String = Doma::Config.config_path) : {Doma::Settings, Bool}
+      {Doma::Settings.load(path), false}
     rescue ex : Doma::ConfigError
       begin
-        path = Doma::Config.config_path
         node = Doma::Settings.config_document(File.read(path), path)
         raise ex unless node
         root = YAML::Any.new(YAML::ParseContext.new, node).as_h
@@ -257,18 +252,31 @@ module Doma::CLI
       end
     end
 
-    private def write_file(settings : Doma::Settings)
+    private def update_file(key : String, value : String | Bool | Nil) : Bool
       Doma::Config.ensure_home!
       path = Doma::Config.config_path
       # Write through a symlinked config (dotfiles) instead of replacing
       # the link, and make sure a custom DOMA_CONFIG's directory exists.
       path = File.realpath(path) if File.symlink?(path) && File.exists?(path)
-      # Write atomically so a crash mid-write doesn't truncate the file.
-      # Per-process name: two `config set`s sharing one tmp file would
-      # rename (or clean up) each other's and fail with ENOENT.
-      tmp = "#{path}.#{Process.pid}.tmp"
       write_or_config_error(path) do
         Dir.mkdir_p(File.dirname(path))
+        # Lock a stable file because the config itself is replaced by rename.
+        File.open("#{path}.lock", "a", perm: 0o600) do |lock|
+          lock.flock_exclusive
+          settings, repaired = load_for_write(key, path)
+          next false if value.nil? && settings[key].nil? && !repaired
+
+          settings[key] = value
+          write_file(path, settings)
+          true
+        end
+      end
+    end
+
+    private def write_file(path : String, settings : Doma::Settings)
+      # Write atomically so a crash mid-write doesn't truncate the file.
+      tmp = "#{path}.#{Process.pid}.tmp"
+      begin
         File.write(tmp, settings.to_yaml)
         File.rename(tmp, path)
       ensure
