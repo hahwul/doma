@@ -65,6 +65,21 @@ describe "doma config" do
     end
   end
 
+  it "preserves changes to different keys from concurrent setters" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      env = {"DOMA_HOME" => home}
+      # Give both subprocesses time to reach the same initial file.
+      File.write(File.join(home, "config.yml"), "# initial settings\n" * 250_000)
+      done = Channel(Process::Status).new(2)
+      spawn { done.send(run(["config", "set", "selector", "first"], env)[:status]) }
+      spawn { done.send(run(["config", "set", "auto_tag.git", "true"], env)[:status]) }
+      2.times { done.receive.success?.should be_true }
+      run(["config", "get", "selector"], env)[:out].strip.should eq("first")
+      run(["config", "get", "auto_tag.git"], env)[:out].strip.should eq("true")
+    end
+  end
+
   it "[set] writes a bool to config.yml and get returns it" do
     pending! "binary not built" unless File.exists?(DOMA_BIN)
     with_home do |home|
