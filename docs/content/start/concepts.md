@@ -1,14 +1,12 @@
 +++
 title = "Concepts"
-description = "How doma thinks: paths as the unit, tags as labels, frecency, soft-delete."
+description = "How doma stores directory paths, applies tags, tracks recency, and handles removals."
 weight = 4
 +++
 
-A short mental model so the rest of the docs land cleanly.
-
 ## The unit is the path
 
-doma's primary record is a **directory** — a canonical absolute path on disk. Every other thing (tags, TTLs, last-used timestamps) hangs off that path. Tags are labels, not buckets: removing a tag doesn't remove the directory; removing a directory removes all its tags.
+doma stores one record per canonical absolute directory path. The record has a short ID and timestamps and can have multiple tags. Removing a tag leaves the directory registered. Removing the record removes all its tags from the database.
 
 ```
 path: /Users/me/Projects/doma
@@ -18,11 +16,11 @@ path: /Users/me/Projects/doma
   └─ exists?: true
 ```
 
-Paths are canonicalized — `~`, symlinks, and trailing slashes all collapse to one stable key. So `doma add ~/dotfiles` and `doma add /Users/me/dotfiles` are the same row.
+doma expands `~`, resolves symlinks, and removes trailing slashes before storing a path. If your home directory is `/Users/me`, both `doma add ~/dotfiles` and `doma add /Users/me/dotfiles` refer to the same record.
 
 ## Tags are many-to-many
 
-A directory can have any number of tags; a tag can cover any number of directories. There's no hierarchy stored anywhere — `work/proj-a` is just a tag whose name happens to contain a `/`. `tags --tree` renders that visually but doesn't impose structure.
+A directory can have several tags, and a tag can apply to several directories. Tags are stored as flat names. `doma tags --tree` displays names such as `work/proj-a` grouped by their slash-separated prefixes.
 
 ```
 crystal     →  /a/proj-1, /a/proj-2, /b/sandbox
@@ -30,43 +28,32 @@ work/auth   →  /work/auth-svc
 work/billing→  /work/billing-svc
 ```
 
-This means: tag the same directory under multiple lenses (`crystal`, `work/proj-a`, `weekly-spike`) and use whichever one fits the current task.
-
 ## Frecency
 
-Every successful `--pick` (or `doma cd`) bumps `last_used_at` on the chosen directory. That timestamp drives:
+Selecting a directory with `doma list --pick` or `doma cd` updates its `last_used_at` timestamp.
 
-- The picker's default order (most-recently-used first).
-- `doma list --by recent`.
-- The **Most used** section in `doma stats`.
-
-You don't have to think about it — using doma trains it.
+- The picker lists recently used directories first by default.
+- `doma list --by recent` lists directories in that same order.
+- `doma stats` shows the most recent selections under **Most used**.
 
 ## TTL: tags can expire
 
-Most tags are durable (`crystal`, `work/proj-a`). Some are transient (`bookmark`, `code-review`, `weekly-spike`). doma supports both: any tag can carry a TTL, after which it's hidden from queries automatically. The directory itself stays put — only that one tag binding expires.
+Use a time to live (TTL) for temporary tags such as `bookmark` or `code-review`. When the TTL expires, queries skip that tag on that directory by default. The directory and its other tags stay registered.
 
 ```bash
 doma add . -t bookmark --ttl 7d   # bookmark expires in 7 days
 doma mark spike                   # shorthand: cwd, 7-day TTL
 ```
 
-Re-tagging refreshes the clock. Adding a tag without `--ttl` makes it permanent. See [TTL & marks](../../usage/ttl-and-marks/) for the full mechanics.
+Adding the tag again with a TTL resets its expiration. Adding it without a TTL makes it permanent. See [TTL & marks](../../usage/ttl-and-marks/).
 
 ## Soft delete
 
-`doma rm <path>` doesn't immediately destroy the row — it goes into a trash file at `~/.config/doma/trash.jsonl` (`<DOMA_HOME>/trash.jsonl`), recoverable for 7 days via `doma trash list` / `doma trash restore <id>`. Same for `prune --gone`.
-
-This matters in two real cases:
-
-1. An external disk got unplugged → `prune --gone` would mark everything on it as missing, but `trash restore` brings it all back.
-2. You typo'd an `rm` → 7 days to undo.
-
-`--hard` skips the trash for when you really do want it gone.
+`doma rm <path>` and `doma prune --gone` save removed records in `<DOMA_HOME>/trash.jsonl` for seven days. If you removed the wrong entry or pruned entries while an external drive was unplugged, find them with `doma trash list` and restore each entry with `doma trash restore <id>`. Pass `--hard` to skip the trash.
 
 ## Path source for the rest of your shell
 
-doma is designed to compose with everything you already use. Most commands have a flag for parseable output:
+Use `doma list` to pass registered paths to shell scripts or other tools.
 
 ```bash
 doma list -t TAG --paths    # newline-separated, for `while read` / xargs
@@ -75,19 +62,17 @@ doma list -t TAG --json     # structured: short_id, path, tags, expirations
 doma list -t TAG --pick     # exactly one path on stdout
 ```
 
-That last one is what makes `doma cd` possible — and the same primitive an AI agent uses when it needs to operate across "all my X projects".
+`doma cd` uses `--pick` to select one directory. Scripts and [coding agents](../../ai/) can use `--paths` to get all directories with a given tag.
 
 ## Where data lives
 
-Single SQLite file: `~/.config/doma/doma.db`. Override with `DOMA_DB`. Strict YAML config at `~/.config/doma/config.yml` (optional — defaults are sensible). Trash file at `<DOMA_HOME>/trash.jsonl` — it follows `DOMA_HOME`, not `DOMA_DB`, so databases sharing a home share one trash. Schema migrations run transparently on open (`PRAGMA user_version`).
+doma stores its SQLite database at `~/.config/doma/doma.db` by default. Set `DOMA_DB` to use a different database. The optional YAML config is at `~/.config/doma/config.yml` by default. Databases that use the same `DOMA_HOME` share `<DOMA_HOME>/trash.jsonl`. doma applies schema migrations when it opens the database.
 
-`doma doctor` prints the home, config and database paths in one shot when you want to know what doma's actually doing.
+Run `doma doctor` to see the current home, config, and database paths.
 
-## What doma is *not*
+## Related tools and workflows
 
-- **Not a directory autojump tool.** zoxide / autojump / z infer "where you've been" from `cd` history. doma asks you to label deliberately. The flip side: precision instead of guess.
-- **Not a workspace manager.** No project files, no init scripts, no env loading. doma resolves a path; what you do there is up to your shell.
-- **Not a sync tool.** State is local. [Snapshots](../../usage/snapshots/) make it portable, but there's no built-in cloud.
+For automatic tracking based on directory visits, see the [comparison with zoxide and similar tools](../comparison/). Your shell handles project initialization and environment setup. To transfer your local database entries to another machine, use [snapshots](../../usage/snapshots/).
 
 ## Next
 

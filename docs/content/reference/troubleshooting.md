@@ -1,27 +1,25 @@
 +++
 title = "Troubleshooting"
-description = "Common errors, diagnostic flow, and recovery paths."
+description = "Diagnose common problems with shell integration, tags, configuration, and snapshots."
 weight = 4
 +++
 
-When something looks off, start here:
+Run `doma doctor` to check which config and database files doma uses and whether the config loads.
 
 ```bash
 doma doctor
 ```
 
-`doctor` reports paths, config status, and database stats — most issues show up in its output before they show up as a confusing error.
-
 ## `doma cd` does nothing / "command not found"
 
-The wrapper isn't loaded. doma's `cd` lives in a shell function (a child process can't change its parent shell's cwd), and it has to be sourced into your interactive shell.
+`doma cd` needs the shell function installed by `doma setup install`. Install it and restart the shell.
 
 ```bash
 doma setup install     # auto-append the wrapper to your rc file
 exec $SHELL            # reload (or restart the terminal)
 ```
 
-To verify, run `type doma` — you should see it as a function in zsh/bash, or `doma is a function` in fish. If it still shows as a binary, the rc file change didn't take effect; check `~/.zshrc` / `~/.bashrc` for the `# >>> doma shell integration >>>` block.
+Run `type doma` to check that your shell loads it as a function. If the output shows the binary path, look for the `# >>> doma shell integration >>>` block in your shell's startup file.
 
 ## "DOMA_HOME points at a file" / similar config errors
 
@@ -31,16 +29,13 @@ Exit code 5 means doma's environment is misconfigured. The error message names e
 ✗ DOMA_HOME points at a file, not a directory: /etc/passwd
 ```
 
-Unset the bad value (`unset DOMA_HOME`) or fix the path. doma's defaults under `~/.config/doma/` are usually what you want.
+Correct the path or clear the variable with `unset DOMA_HOME` to use the default.
 
 ## `doma list` shows nothing after a path moved
 
-Two cases:
+If you moved a directory, update the registered path with `doma move /old /new` to keep its tags. If the directory was deleted, `doma list --check` marks it `[gone]`. Use `doma prune --gone` to move entries for missing paths to the trash for seven days.
 
-1. **Path moved on disk, doma doesn't know yet.** Update with `doma move /old /new` — tags carry over.
-2. **Path is gone for real.** `doma list --check` annotates dead paths with `[gone]`. Sweep with `doma prune --gone` (snapshotted to trash for 7 days; recoverable via `doma trash list` / `doma trash restore <id>`).
-
-If an external disk is *temporarily* unmounted, prefer leaving the entries alone — `prune --gone` would mark them all as missing. They reappear automatically once the disk is back.
+If the directory is on a temporarily disconnected drive, reconnect it before pruning. Its entry becomes usable again when the path is accessible.
 
 ## "schema mismatch" or "version is higher than I understand" on import
 
@@ -53,9 +48,7 @@ doma trash list                  # what's recoverable
 doma trash restore <short_id>    # bring it back
 ```
 
-Anything from `doma rm <path>` or `doma prune --gone` (without `--hard`) is recoverable for 7 days. After that the next trash op auto-prunes it.
-
-If you used `--hard`, the snapshot wasn't written and recovery isn't possible — restore from your most recent `doma export` instead.
+`doma rm <path>` and `doma prune --gone` keep removed entries in the trash for seven days by default. If you used `--hard`, recover the entry from a previous `doma export` if you have one.
 
 ## A tag I expected isn't matching
 
@@ -67,7 +60,7 @@ Common causes:
 
 ## Picker doesn't open in a script
 
-`--pick` falls back to "first match" when stdin isn't a TTY (with a stderr advisory). For scripts you usually want this — pass `--first` explicitly to silence the advisory. To force the picker on anyway (e.g. through a terminal multiplexer), use `--builtin`.
+With multiple matches and no terminal on stdin, the default selector exits with code 4. Narrow the filter to one match or pass `--first` to take the first result in sort order. When there are multiple matches, `--first` prints a warning to stderr unless you use `--quiet`. Use `--builtin` to force the interactive picker.
 
 ## Auto-tag silently skipped
 
@@ -81,9 +74,9 @@ doma uses SQLite WAL with `busy_timeout`, so concurrent reads from multiple shel
 
 ## Reporting a bug
 
-Include the output of `doma doctor` and `doma version` in the issue. Those answer 80% of "what does your environment look like?" questions before we have to ask.
+Include the output of `doma doctor` and `doma version` in the issue so maintainers can see which version, config, and database you used.
 
-If the problem is reproducible from a fresh DB, even better — point `DOMA_HOME` and `DOMA_DB` at a scratch location and reproduce there (the trash lives under `DOMA_HOME`, so a scratch `DOMA_DB` alone would still write `rm` snapshots into your real trash):
+If you can reproduce the problem with a fresh database, use a temporary `DOMA_HOME` and `DOMA_DB`. Set both so the test also uses a separate trash file.
 
 ```bash
 export DOMA_HOME=/tmp/doma-repro DOMA_DB=/tmp/doma-repro/doma.db

@@ -4,9 +4,7 @@ description = "How doma differs from multi-repo tools (mani, gita, myrepos) and 
 weight = 5
 +++
 
-doma is a workbench for sets of project directories, so its real neighbors are the multi-repo tools: [mani](https://github.com/alajmo/mani), [gita](https://github.com/nosarthur/gita), and [myrepos](https://myrepos.branchable.com/). It also gets compared to directory jumpers like zoxide because it can `cd`; that comparison is further down.
-
-Short version: the multi-repo tools start from a list of repositories you maintain. doma starts from labels you attach as you go, and lets you select by what is true *right now* — which repos are dirty, which failed the last run.
+doma, [mani](https://github.com/alajmo/mani), [gita](https://github.com/nosarthur/gita), and [myrepos](https://myrepos.branchable.com/) all run commands across multiple directories. In doma, you build a group by tagging directories as you register them. You can also select directories by current Git state or by which ones failed the last run.
 
 ## vs mani / gita / myrepos
 
@@ -29,18 +27,18 @@ Based on each project's own documentation at the time of writing.
 
 ### Where the others are stronger
 
-- **Shared, declarative config.** `mani.yaml` and `.mrconfig` are files you edit, commit, and hand to a team; the file *is* the workspace. doma's state is a local SQLite database — personal by construction. It can rebuild a set elsewhere (`export --portable`, then `import --clone`), but that snapshot is an export you regenerate, not a source of truth you maintain.
-- **Named tasks.** All three let you define a command once and call it by name. doma deliberately doesn't; `run` takes the command on the command line, and anything reusable belongs in your shell, a `justfile`, or a `Makefile`.
+- **Shared configuration.** Teams can commit `mani.yaml` or `.mrconfig` to share a workspace definition. doma stores its directory list in a local SQLite database. Use `export --portable` and `import --clone` to recreate the list on another machine.
+- **Named tasks.** All three let you define a command once and call it by name. With doma, pass the command to `run`. Keep reusable tasks in a shell script, `justfile`, or `Makefile`.
 - **Tag expressions.** mani has boolean expressions over tags. doma has AND (`-t` repeated), NOT (`-x`), and globs, but no general OR.
 - **Other version control systems.** myrepos drives svn, mercurial, and more. doma's `status` and its git-derived sets only understand git (its `run` works on any directory).
 
 ### Where doma is different
 
 - **No file to maintain.** A directory joins a set the moment you `doma add . -t work`. There is no manifest to open, and `add -r ~/Projects --project-tag` labels a whole tree by project type.
-- **Selecting by state, not just by name.** `doma run @failed -- make test` retries only what the last sweep failed on; `doma run work -t @dirty -- git stash` acts on only the repos with uncommitted changes. The other tools show state in their dashboards but can't select on it.
-- **Built to be scripted.** `list`, `tags`, `info`, `stats`, `status`, and `run` all have `--json`, failures have [distinct exit codes](../../reference/commands/#exit-codes), and destructive commands refuse to run unattended without consent. That's also what makes doma usable from an [AI coding agent](../../ai/).
+- **Selecting by state.** `doma run @failed -- make test` runs tests in directories that failed the previous run. `doma run work -t @dirty -- git stash` stashes changes only in repositories tagged `work` that have uncommitted changes.
+- **Scripting.** `list`, `tags`, `info`, `stats`, `status`, and `run` support `--json`. Scripts and [coding agents](../../ai/) can handle errors using [exit codes](../../reference/commands/#exit-codes). Some destructive commands require explicit confirmation in unattended sessions.
 - **Labels that expire.** `doma mark spike` tags the current directory for a week; `--ttl` sets any lifetime. Useful for "the three repos I'm touching for this migration".
-- **Not only repositories.** Any directory can be labeled, swept with `run`, and jumped to.
+- **Any directory.** You can tag a directory, navigate to it, and run commands in it even if it has no Git repository.
 
 ### Which one
 
@@ -49,22 +47,17 @@ Based on each project's own documentation at the time of writing.
 - **myrepos** — a long-lived `~/.mrconfig`, several version control systems, per-repo custom commands.
 - **doma** — the set is personal and changes often, you want to act on "whatever is dirty / failed / tagged X right now", or a script or agent needs structured results.
 
-They aren't mutually exclusive: a `mani.yaml` can own what gets cloned while doma labels and sweeps what's on disk.
+You can use both tools in the same workspace. For example, use `mani.yaml` to define which repositories to clone, then tag the local checkouts with doma.
 
 ## vs zoxide / autojump / z / fasd
 
-These are *jumpers*. They watch `cd` and rank directories by how often and how recently you visit them, then `z foo` jumps to the best match.
+Directory jumpers such as zoxide learn from `cd` and rank matches by how often and how recently you visit them. fasd tracks files as well as directories.
 
-doma is not competing here. It never adds a directory on its own, and recall is by label rather than by inferred frecency. `doma cd <tag>` and the bare-`doma` finder exist because once directories are labeled, jumping to one is nearly free — not because doma is trying to out-guess zoxide.
-
-**Use zoxide when** you want zero-friction recall and don't care about labels.
-**Use doma when** you want explicit categories, or need to operate on every directory in a category at once.
-
-They compose fine: `z` for casual jumping, `doma` for the labeled sets. fasd adds recent *files* on top of the same model; that side is out of doma's scope.
+Use `z foo` to jump to a directory based on past visits. Use `doma cd <tag>` to find a tagged directory or `doma run <tag>` to run a command in the whole group. Each tool keeps its own list.
 
 ## vs fzf
 
-fzf is a fuzzy finder — a generic pipe consumer that stores nothing. doma is an upstream of it: it remembers paths and labels, and you can pipe them into fzf if you prefer it to doma's own finder.
+fzf filters a list from stdin. Pipe your saved paths from `doma list --paths` into fzf, or use doma's built-in finder.
 
 ```bash
 cd "$(doma list --paths | fzf)"   # fzf over doma-tracked directories
@@ -73,9 +66,8 @@ doma cd                           # or doma's built-in finder
 
 ## When you don't need doma
 
-If the set of directories you work in is small enough to type by hand, or your editor's project switcher covers it, doma is overkill. The value compounds when:
+For a handful of directories, your shell or editor's project switcher may already be enough. Tags are useful when the same directories come up in several tasks.
 
-- You have 10+ directories you actually return to.
-- You operate on them in *categories* (`run shards build across all my Crystal projects`).
+- You run the same command across a group, such as `shards build` in every Crystal project.
 - You want bookmarks that auto-expire (`mark spike` for the week).
-- You want an AI coding agent to know which directories qualify for a category-spanning task ([AI agents](../../ai/)).
+- You want an [AI coding agent](../../ai/) to use your tags to find the directories for a task.

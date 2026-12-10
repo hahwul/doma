@@ -4,7 +4,7 @@ description = "Export and import doma's database — for backup, version control
 weight = 8
 +++
 
-doma stores its state in a single SQLite file. For backup, version control, or moving between machines, use the snapshot commands — they produce a portable JSON or YAML payload. A snapshot file contains one document.
+doma stores its state in SQLite. To back up your directory list and tags, commit them to version control, or copy them to another machine, export a snapshot. Each snapshot contains one JSON or YAML document.
 
 ## Export
 
@@ -29,17 +29,17 @@ The output:
 
 ### Portable snapshots
 
-A plain export records absolute paths, which only mean something on the machine that wrote them. `--portable` changes two things:
+A plain export records absolute paths. Use `--portable` to make paths under your home directory reusable on another machine and to include Git remote URLs.
 
 ```json
 { "path": "~/Projects/doma", "basename": "doma", "tags": ["crystal", "cli"],
   "remote": "git@github.com:me/doma.git" }
 ```
 
-- Paths under your home directory are written as `~/…`, so they resolve under whatever home the importing user has.
-- Each git repository carries its `origin` URL as `remote`, which `import --clone` uses. Credentials embedded in the URL are stripped. Only a primary checkout gets one: a linked worktree, a submodule, a plain subdirectory of a repo, or a repo whose origin is a relative path is exported without `remote` — recreate those with `git worktree add` / `git submodule update` after the clone.
+- doma writes paths under your home directory as `~/…`. On import, `~` resolves to the importing user's home directory.
+- For a primary Git checkout, doma stores its `origin` URL in `remote` and strips embedded credentials. It omits `remote` for linked worktrees, submodules, subdirectories, and repositories with a relative origin path. After cloning the primary checkout, use `git worktree add` or `git submodule update` to recreate worktrees or submodules.
 
-Nothing else differs — a portable snapshot imports on older doma versions too (they ignore `remote`).
+Older doma versions that support the snapshot schema can import these files and ignore `remote`.
 
 ## Import
 
@@ -56,7 +56,7 @@ The whole import runs in one transaction. With `--replace`, an invalid entry abo
 doma import doma.json --replace --yes
 ```
 
-Import skips the "directory exists on disk" check: a snapshot from machine A may reference paths machine B doesn't have, and those entries are registered anyway (`doma list --check` marks them `[gone]`). A merge import warns about and skips entries with invalid tags or non-absolute paths.
+Import registers entries even when their directories are missing. Run `doma list --check` to see those paths marked `[gone]`. A merge import warns about and skips entries with invalid tags or paths that are neither absolute nor home-relative.
 
 ### Cloning what's missing
 
@@ -65,7 +65,7 @@ doma import doma.json --clone             # register, then git clone what isn't 
 doma import doma.json --clone --dry-run   # show what would be cloned
 ```
 
-After the import, `--clone` runs `git clone <remote> <path>` for every entry that has a `remote` (from `export --portable`) and isn't on disk yet (missing, or an empty directory) — one at a time, parent paths first. Entries that already exist are left alone, so re-running is safe. A failed clone is reported, anything nested under it is skipped, the rest continue, and the command exits 1; the entries stay registered either way.
+After import, doma clones entries that have a `remote` and a missing or empty destination. It clones them one at a time, with parent paths first. If a clone fails, doma reports the failure, skips entries nested under that path, and continues with the others. The command exits with code 1 and keeps the imported entries registered.
 
 Without `--clone`, import tells you how many entries could have been cloned.
 
@@ -103,4 +103,4 @@ diff <(doma export --json) doma-yesterday.json
 
 ## Schema versioning
 
-The `version` field protects forward-compat — doma refuses to import snapshots from a newer schema. Lower versions are still readable.
+The `version` field identifies the snapshot schema. If a snapshot uses a newer schema, upgrade doma before importing it. Older schemas remain readable.

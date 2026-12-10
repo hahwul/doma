@@ -13,15 +13,15 @@ weight = 3
 | `COLUMNS` | Terminal width hint. Used by the picker for layout. | autodetected |
 | `SHELL` | Read by `setup install` to pick the right rc file. | from process env |
 
-Each path-shaped variable is `~`-expanded before use. Pre-existing tilde is fine:
+doma expands `~` in `DOMA_HOME`, `DOMA_DB`, and `DOMA_CONFIG`.
 
 ```bash
 DOMA_HOME=~/scratch-doma doma list   # works as expected
 ```
 
-## Misconfiguration → friendly errors
+## Invalid paths
 
-Pointing an env var at the wrong kind of thing surfaces as a clean `ConfigError`, not an internal trace:
+doma reports a configuration error if a variable points to the wrong type of path.
 
 ```
 $ DOMA_HOME=/etc/passwd doma list
@@ -33,4 +33,4 @@ $ DOMA_DB=/var doma list
 ✗ DOMA_DB points at a directory, not a file: /var
 ```
 
-Both exit 5 (the ConfigError exit code) so scripts can branch on it.
+Both commands return exit code 5 for a configuration error.

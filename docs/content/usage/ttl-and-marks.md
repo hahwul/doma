@@ -1,10 +1,10 @@
 +++
 title = "TTL & marks"
-description = "Temporary tags that expire on their own, and the mark shorthand for the everyday case."
+description = "Set an expiration for a tag or use mark to tag a directory for seven days."
 weight = 3
 +++
 
-Some tags are durable organization (`crystal`, `work/proj-a`); others are transient — bookmarks during a code review, a debugging session, a week of reading. doma supports both as the same kind of tag with an optional time-to-live.
+Tags are permanent by default. Set a time to live (TTL) when you want a temporary bookmark for a review or debugging session.
 
 ## Adding with a TTL
 
@@ -14,7 +14,7 @@ doma add . -t bookmark --ttl 30m
 doma add . -t bookmark --ttl 2w
 ```
 
-Accepted units: `s`, `m`, `h`, `d`, `w`. Single number + single unit. No compound like `1d2h`.
+Write the duration as one number followed by a unit (`s`, `m`, `h`, `d`, or `w`).
 
 `--tmp` is shorthand for `--ttl 7d`:
 
@@ -22,7 +22,7 @@ Accepted units: `s`, `m`, `h`, `d`, `w`. Single number + single unit. No compoun
 doma add . -t bookmark --tmp
 ```
 
-The TTL applies only to the tags you name with `-t`. Auto-derived tags (basename, project type, git remote) are always written permanent, so `mark` or `--ttl` also clears a leftover TTL on one.
+With `add`, the TTL applies to the tags you name with `-t`. If doma adds a tag automatically from the basename, project type, or Git remote, it stores that tag without an expiration and clears any previous TTL on it.
 
 ## The `mark` shortcut
 
@@ -32,7 +32,7 @@ The most common case is "tag the current directory for a week":
 doma mark bookmark
 ```
 
-That's exactly equivalent to `doma add . -t bookmark --tmp`, just shorter. Multiple tags work:
+This is shorthand for `doma add . -t bookmark --tmp`. Pass several tag names to apply them together.
 
 ```bash
 doma mark spike skim review
@@ -52,16 +52,13 @@ doma mark spike --ttl 4h
 
 ## What "expired" means
 
-When a tag's `expires_at` is in the past, the row is **hidden** from queries by default:
+When a tag expires, doma hides that tag on the directory by default.
 
 - `doma list -t TAG` doesn't show it.
 - `doma list -t TAG --pick` (and the `doma cd TAG` shell wrapper that calls it) won't resolve via it.
 - The directory itself is unaffected — if it has other (non-expired) tags, it still appears under those.
 
-Expired rows aren't deleted on their own. Two reasons:
-
-1. Re-tagging a path *refreshes* the TTL — `doma add . -t bookmark --tmp` resets the clock to 7 days from now. The row needs to still be there for the update to land.
-2. You can audit what expired with `--include-expired`:
+doma keeps expired tags until you prune them. List them with `--include-expired` or tag the directory again to set a new expiration.
 
 ```bash
 doma list --include-expired
@@ -75,19 +72,17 @@ To physically remove every expired tag row:
 doma prune --expired
 ```
 
-That's a maintenance op — it deletes the `directory_tags` rows whose TTL has elapsed and garbage-collects any tags left with no rows. Directories themselves are preserved. (Sister command: `doma prune --gone` for entries whose path no longer exists on disk.)
+This removes expired tags from their directories and deletes tag names that are no longer used. The directories stay registered. Use `doma prune --gone` to remove entries for paths that no longer exist on disk.
 
 ## Re-tag semantics
 
-Re-tagging a path with `add` is the **source of truth** for that tag's lifetime:
+Running `add` again sets a new expiration for the tag or clears the expiration if you omit the TTL.
 
 ```bash
 doma add . -t bookmark --ttl 7d   # expires in 7 days
 doma add . -t bookmark --tmp      # expires in 7 days (refreshed)
 doma add . -t bookmark            # now permanent (expires_at cleared)
 ```
-
-The last form is occasionally useful: "this thing I marked for the week — actually keep it."
 
 ## When to use `mark` vs `add --ttl`
 
@@ -98,4 +93,4 @@ The last form is occasionally useful: "this thing I marked for the week — actu
 | "Keep this for two days" | `doma add . -t reading --ttl 2d` |
 | "Track this project long-term" | `doma add . -t crystal` (no TTL) |
 
-`mark` is the limited form — positional tag list, 7-day TTL (or `--ttl DUR`), cwd by default with `-p` for an explicit path. Anything beyond that uses `add` directly.
+`mark` defaults to the current directory and a seven-day TTL. Use `-p` for a different path, `--ttl` for a different duration, or `add` for permanent tags.

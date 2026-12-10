@@ -8,7 +8,7 @@ weight = 4
 doma run <tag> -- <command> [args...]
 ```
 
-`--` is required: it separates doma's flags from the user command.
+Use `--` to separate doma's options from the command and its arguments.
 
 ## Sequential (default)
 
@@ -16,7 +16,7 @@ doma run <tag> -- <command> [args...]
 doma run crystal -- shards build
 ```
 
-Output streams interleaved with a per-directory header:
+doma prints a header before each command and its exit status when it finishes.
 
 ```
 ▶ /Users/me/Projects/doma
@@ -31,11 +31,11 @@ Output streams interleaved with a per-directory header:
   ✗ /Users/me/Projects/sandbox (exit 1)
 ```
 
-When more than one directory runs, a tally closes the sweep on stderr and re-lists every failure, so a long sweep's ✗ lines don't scroll away. `--no-header` keeps it only when something failed, `-q` drops it; `--json` never prints it (the rows already carry every exit code).
+When a run targets multiple directories, doma prints a summary to stderr and lists the failures again. With `--no-header`, the summary appears only if a command failed or the run was interrupted. `-q` suppresses it. With `--json`, each result includes its own exit code.
 
 ## Retry what failed (`@failed`)
 
-Every real sweep (not `--dry-run`) records the directories that exited non-zero. `@failed` selects them, so the fix-and-retry loop needs no copy-pasting:
+Use `@failed` to retry a command in the directories that failed the previous run. A dry run leaves that list alone.
 
 ```bash
 doma run crystal -- crystal spec      # 2 failed
@@ -44,11 +44,19 @@ doma run @failed -- crystal spec      # only those 2; whatever still fails stays
 doma list -t @failed --paths          # or inspect them
 ```
 
-The other built-in sets come from git, probed at selection time: `@dirty` (uncommitted changes — `doma run work -t @dirty -- git stash`), `@ahead` / `@behind` (vs the upstream as of the last fetch; a branch with no upstream is in neither — `doma run @ahead -- git push`), and `@unreleased` (commits since the latest tag). Sets combine with tags in `-t` and `-x` anywhere a tag is accepted (`list`, `run`, `status`). Directories `--fail-fast` never reached count as not-yet-passed and land in `@failed` too. Each sweep replaces the previous list, whatever its tag.
+Each run replaces the previous `@failed` list. This includes any directories that `--fail-fast` skipped.
+
+doma also checks Git state when you select by one of these built-in sets.
+
+- `@dirty` selects repositories with uncommitted changes.
+- `@ahead` and `@behind` compare a branch to its upstream as of the last fetch. Both require an upstream branch.
+- `@unreleased` selects repositories with commits since the nearest tag reachable from `HEAD`.
+
+Use these selectors with `-t` or `-x` in `list`, `run`, and `status`. For example, `doma run work -t @dirty -- git stash` runs only in repositories tagged `work` that have uncommitted changes.
 
 ## Per-directory environment
 
-Each child gets the entry it runs for in its environment, so per-directory commands need no `{}` templating or `xargs` quoting:
+Each command runs in the selected directory and receives these environment variables.
 
 | Variable | Value |
 |---|---|
@@ -68,13 +76,11 @@ doma run 'work/*' -- sh -c 'echo "$DOMA_ID $DOMA_TAGS"'
 doma run crystal --parallel -- shards build
 ```
 
-Up to `--jobs` directories run at once; each ✓/✗ is printed as its directory finishes, then the tally. Best for summary-style output rather than rich live logs.
-
-Cap the fan-out with `--jobs N` (default: CPU count). Without a cap, a `git fetch` sweep across 200 repos would open 200 connections at once.
+`--jobs N` limits how many commands run at once. The default is the number of CPUs. doma reports each directory's exit status as it finishes and prints a summary at the end.
 
 ## Machine-readable results (`--json`)
 
-Streaming output merges every directory onto one terminal. That's fine to read, but it means a script — or an AI agent — can't tell which repo produced which line, and under `--parallel` the lines interleave arbitrarily. `--json` captures each child's streams separately and emits one row per directory:
+Parallel commands can write to the terminal at the same time. Use `--json` to capture stdout, stderr, and the exit code separately for each directory.
 
 ```bash
 doma run crystal --parallel --json -- shards build
@@ -85,7 +91,7 @@ doma run crystal --parallel --json -- shards build
  {"path":"/Users/me/Projects/sandbox","exit_code":1,"stdout":"","stderr":"…\n","dry_run":false}]
 ```
 
-Rows come back in the same order as `doma list -t TAG --paths`, regardless of which directory finished first — so two sweeps can be zipped or diffed. Which makes "what actually broke?" a query rather than a squint:
+Results are sorted by path, like `doma list -t TAG --paths`, even when commands finish out of order. To list the directories that failed, filter by `exit_code`.
 
 ```bash
 doma run crystal --json -- shards build | jq -r '.[] | select(.exit_code != 0) | .path'
@@ -93,11 +99,10 @@ doma run crystal --json -- shards build | jq -r '.[] | select(.exit_code != 0) |
 
 Details:
 
-- The `▶`/`✓` chrome is suppressed — the rows already carry every exit code.
 - The process exit code is unchanged: 0 if every directory succeeded, 1 if any failed.
-- A directory that no longer exists on disk becomes a row with `exit_code: 127` and doma's explanation in `stderr`, rather than a hard error.
+- A missing directory gets a result with `exit_code: 127` and a message in `stderr`.
 - `--fail-fast` truncates the array to the directories that actually ran.
-- stdin is closed for every child (there's no human to answer a prompt in a captured run).
+- stdin is closed for every command.
 
 ## Preview the target set (`--dry-run`)
 
@@ -105,7 +110,7 @@ Details:
 doma run 'work/*' --dry-run -- rm -rf node_modules
 ```
 
-Prints the directories that *would* be swept — paths on stdout, the summary on stderr — without running anything. Worth doing before any destructive sweep, to confirm the glob resolved to what you expect. `--dry-run --json` gives the same preview as `[{"path":…,"dry_run":true}]`.
+`--dry-run` prints the selected paths to stdout and a summary to stderr without running the command. Use it to check the matches before running a destructive command. Add `--json` for a preview such as `[{"path":…,"dry_run":true}]`.
 
 ## Failure handling
 
@@ -117,9 +122,7 @@ doma run crystal --fail-fast -- crystal spec
 
 ### Interrupting a sweep
 
-Ctrl-C stops the running command(s) and keeps doma from starting any more. You still get the tally, doma ends with SIGINT (status 130, so a shell loop around it stops too), and everything that didn't pass — the interrupted directories and the ones never started — goes into `@failed`, so `doma run @failed -- <cmd>` picks up where you stopped. A second Ctrl-C quits immediately, still recording `@failed`.
-
-Ctrl-C always ends the sweep, even when the command handles it itself and keeps running (a REPL cancelling a line): doma waits for that command to exit, then stops.
+Ctrl-C stops doma from starting more commands. If a running command handles Ctrl-C and keeps running, doma waits for it to finish. doma prints the summary and exits with status 130. It adds interrupted and skipped directories to `@failed` so you can resume with `doma run @failed -- <cmd>`. A second Ctrl-C exits immediately and still records `@failed`.
 
 ## When to reach for `run` vs a manual loop
 

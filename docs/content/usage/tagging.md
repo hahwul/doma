@@ -17,19 +17,19 @@ cd ~/Projects/doma
 doma add -t crystal -t cli
 ```
 
-Multiple paths in one shot:
+To give several directories the same tag, pass their paths together.
 
 ```bash
 doma add /a /b /c -t shared
 ```
 
-Validation failures on one path don't block the others — doma exits non-zero and reports the failed path on stderr.
+If validation fails for one path, doma continues with the others, reports the failed path on stderr, and returns a nonzero exit code.
 
 ## Tag rules
 
 A valid tag is `[A-Za-z0-9][A-Za-z0-9_.\-+:/]{0,63}` — starts with a letter or digit, 1–64 bytes, allows `_ . - + : /`. Whitespace and commas are rejected (commas are reserved as a CLI separator: `-t a,b,c` adds three tags).
 
-`/` in tag names gets special treatment in `doma tags --tree`, which groups `work/proj-a` and `work/proj-b` under a `work/` header.
+`doma tags --tree` groups tags with a shared slash-separated prefix. For example, `work/proj-a` and `work/proj-b` appear under `work/`.
 
 ## Auto-derived tags
 
@@ -42,7 +42,7 @@ doma add . --project-tag    # tag by project type: shard.yml → crystal, Cargo.
 
 `--git-tag` reads `.git/config`'s `[remote "origin"]` and derives a host tag (`github`, `gitlab`, `bitbucket`, `codeberg`, or the raw hostname for self-hosted) and the repo name.
 
-Auto-derived tags are sanitized — `.dotfiles` becomes `dotfiles`. If sanitization can't produce a valid tag, the auto-tag is silently skipped.
+doma cleans up auto-derived tags before adding them. For example, `.dotfiles` becomes `dotfiles`. If the result is invalid, doma skips that tag without a warning.
 
 Defaults are configurable in [config](../../reference/config/).
 
@@ -54,11 +54,11 @@ doma add -r ~/Projects --project-tag       # every git repo under ~/Projects, ta
 doma add -r ~/work -t work --git-tag       # flags apply to each repo found
 ```
 
-`-r` replaces each path with the git repos at or under it. A repo is a leaf: submodules and checkouts nested inside it aren't listed. Hidden directories, `node_modules` / `vendor` / `target` / `dist` / `build`, and symlinks are skipped; the walk stops 4 levels down.
+`-r` registers the Git repositories at or below each supplied path. The search stops at each repository, so it skips submodules and other nested checkouts. It searches up to four levels deep and skips hidden directories, symlinks, and directories named `node_modules`, `vendor`, `target`, `dist`, or `build`.
 
 ## Re-tagging
 
-`add` is idempotent on path — second call doesn't duplicate, it merges:
+`add` adds tags to the existing entry when the path is already registered.
 
 ```bash
 doma add . -t alpha     # path now tagged: alpha
@@ -78,7 +78,7 @@ doma rm /path            # drop the path entirely (and all its tags)
 doma rename old-name new-name
 ```
 
-Simple rename if `new-name` doesn't exist; otherwise the two are merged in one transaction.
+If `new-name` already exists, doma merges the two tags in one transaction. Otherwise, it renames the tag.
 
 ## Moving paths
 
@@ -86,7 +86,7 @@ Simple rename if `new-name` doesn't exist; otherwise the two are merged in one t
 doma move /old/path /new/path
 ```
 
-Tags carry over. If `/new/path` is already registered, the two are merged. `--allow-missing` skips the existence check on the destination — useful for cross-machine snapshots.
+Tags carry over. If `/new/path` is already registered, doma merges the two entries. Use `--allow-missing` to register a destination that does not exist yet.
 
 ## Dry run
 

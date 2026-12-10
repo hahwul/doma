@@ -50,12 +50,12 @@ git clone https://github.com/hahwul/doma.git
 cd doma
 shards install
 shards build --release --no-debug --production
-# binary lands at ./bin/doma
+# output: ./bin/doma
 ```
 
 ## Prebuilt binaries
 
-Static Linux (x86_64, arm64) and macOS (x86_64, arm64) binaries are attached to every [release](https://github.com/hahwul/doma/releases). The Linux binaries are fully musl-static — no glibc or libsqlite3 dependency.
+Each [release](https://github.com/hahwul/doma/releases) includes Linux and macOS binaries for x86_64 and arm64. The Linux binaries are statically linked with musl and SQLite.
 
 `.deb`, `.rpm`, and `.apk` packages are published alongside the binaries:
 
@@ -81,7 +81,7 @@ docker run --rm -it \
   ghcr.io/hahwul/doma list
 ```
 
-The volume mount keeps the doma database persistent across container runs.
+The volume mount stores the database on the host so it persists across container runs.
 
 ## Verify the install
 
@@ -90,7 +90,7 @@ doma version
 doma doctor
 ```
 
-`doctor` reports where doma writes, whether the config parses, and how the database is growing — reach for it first if something looks off:
+`doma doctor` shows the paths doma uses, the configuration status, and the database size and record counts.
 
 ```
 Paths
@@ -108,4 +108,4 @@ Database
      schema               v2
 ```
 
-`✓` means the file exists, `·` means it's missing (which is fine for `config.yml` — defaults apply).
+`✓` marks an existing file and `·` marks a missing one. If `config.yml` is missing, doma uses its defaults.

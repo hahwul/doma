@@ -4,7 +4,7 @@ description = "Schema for ~/.config/doma/config.yml."
 weight = 2
 +++
 
-doma reads `~/.config/doma/config.yml` (overridable via `DOMA_CONFIG`) on startup. The file is optional — every field has a default. Parsing is **strict**: unknown keys are an error, so a typo can't silently change behavior.
+doma reads `~/.config/doma/config.yml` on startup. Set `DOMA_CONFIG` to use another file. Every field has a default, so the file is optional. doma reports an error if it encounters an unknown key.
 
 You can edit it by hand, or use [`doma config`](../commands/#config) to read and write keys from the CLI.
 
@@ -15,8 +15,8 @@ You can edit it by hand, or use [`doma config`](../commands/#config) to read and
 db_path: ~/.config/doma/doma.db
 
 # Picker strategy.
-# - auto    : interactive picker if STDIN is a TTY, else first-match.
-# - builtin : force the picker (will block if no TTY available).
+# - auto    : for multiple matches, open the picker on a TTY or exit 4 without one.
+# - builtin : force the picker for multiple matches, even without a TTY on stdin.
 # - first   : always pick the first match (scriptable).
 selector: auto
 
@@ -36,12 +36,12 @@ auto_tag:
 | `~/.config/doma/` | `DOMA_HOME` | Parent dir for everything else. |
 | `~/.config/doma/doma.db` | `DOMA_DB` | SQLite database (WAL files: `.db-shm`, `.db-wal`). |
 | `~/.config/doma/config.yml` | `DOMA_CONFIG` | This file. |
-| `~/.config/doma/.cd-hint-shown` | — | Sentinel. Tells `cd` not to print the wrapper-not-loaded hint twice. |
+| `~/.config/doma/.cd-hint-shown` | — | Records whether doma already showed the shell setup hint. |
 
-`~` is honored everywhere — both in the env vars and in any path you write into the config file.
+doma expands `~` in paths from environment variables and the configuration file.
 
 ## Migration
 
-doma uses `PRAGMA user_version` to track the schema. Each release that needs new columns ships an additive migration; old databases upgrade transparently on first open. There's no manual migration step.
+doma uses `PRAGMA user_version` to track the database schema. When a release needs a schema change, doma applies the migration the first time it opens the database.
 
 The current schema version is reported under **Database** in `doma doctor`.

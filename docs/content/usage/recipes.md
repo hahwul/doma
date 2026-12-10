@@ -1,10 +1,8 @@
 +++
 title = "Recipes"
-description = "Real-world workflows that combine doma with the rest of your toolkit."
+description = "Examples for updating repositories, bookmarking reviews, and backing up tags."
 weight = 9
 +++
-
-Concrete patterns. Pick what fits, ignore the rest.
 
 ## Monday morning: pull every active project
 
@@ -13,9 +11,9 @@ doma run work -- git -C . fetch --all --prune
 doma run work --parallel -- git pull --ff-only
 ```
 
-Sequential fetch (a quick cache warm) followed by parallel `pull --ff-only`. If anything has unmerged work or upstream divergence, it surfaces in the per-directory exit summary at the end.
+Fetch updates in each repository, then pull in parallel. If a branch cannot fast-forward, the summary lists that repository as a failure.
 
-For a tighter loop with custom logic:
+Use a loop if you want to pull only checkouts that are currently on `main`.
 
 ```bash
 doma list -t work --paths | while read -r d; do
@@ -34,7 +32,7 @@ doma mark review-1234              # cwd, 7-day TTL
 doma rm . -t review-1234           # done; entry stays if you have other tags
 ```
 
-If reviews routinely run longer than a week, use `doma add . -t review-1234 --ttl 30d` instead. Re-running the same `add` resets the clock.
+For a longer review, use `doma add . -t review-1234 --ttl 30d`. Running the command again gives the tag another 30 days.
 
 ## "What did I tag for the spike last week?"
 
@@ -42,11 +40,11 @@ If reviews routinely run longer than a week, use `doma add . -t review-1234 --tt
 doma list -t spike --include-expired --by recent
 ```
 
-Expired-but-not-pruned tags survive until the next `prune --expired` (or until you re-tag, which clears `expires_at`). Useful for retrospectives.
+`--include-expired` shows expired tags that `prune --expired` has yet to remove.
 
 ## Periodic cleanup (cron / launchd / systemd timer)
 
-A weekly sweep that snapshots first, then drops expired bindings and missing paths:
+Back up the database entries before removing expired tags and entries for missing paths.
 
 ```bash
 #!/usr/bin/env bash
@@ -60,7 +58,7 @@ doma prune --expired -y
 doma prune --gone -y                # snapshotted to trash; recoverable for 7d
 ```
 
-Run it with whatever scheduler you trust. The export gives you a rollback if a sweep nukes something you wanted.
+Schedule the script with cron, launchd, or a systemd timer. If cleanup removes an entry you still need, you can recover it from the exported snapshot.
 
 ## Project-bootstrap: tag on `cd`
 
@@ -80,11 +78,11 @@ add-zsh-hook chpwd chpwd_doma_autoadd
 chpwd_doma_autoadd
 ```
 
-Drop a `.doma-tags` file in any project (one tag per line) and the tags follow the repo around in version control.
+Add a `.doma-tags` file with one tag per line. Commit it if you want the same tags on other checkouts that use the hook.
 
 ## Snapshot to a dotfiles repo
 
-Commit your tag set so a fresh machine setup is one command:
+Commit a snapshot in your dotfiles repository so you can import it on a new machine.
 
 ```bash
 # in your dotfiles repo
@@ -95,7 +93,7 @@ git add doma.json && git commit -m "doma: refresh snapshot"
 doma import ./doma.json --replace --yes
 ```
 
-Paths that don't exist on the new machine are warned and skipped. Re-run `doma list --check` after import to see what didn't survive.
+doma registers paths even if they are missing on the new machine. Run `doma list --check` to find entries marked `[gone]`.
 
 ## Pick a project to open in your editor
 
@@ -105,7 +103,7 @@ doma list -t crystal --pick --by recent | xargs -I{} code {}
 
 `--pick` resolves to one path (interactive picker if more than one match), recency-first. Swap `code` for `cursor`, `subl`, `idea`, etc.
 
-A nicer one-liner for zsh users:
+In zsh, you can save the command as a function.
 
 ```bash
 function dcode() { code "$(doma list -t "${1:-}" --pick --by recent)" }
@@ -120,7 +118,7 @@ dcode crystal
 doma list -t crystal -t work --paths
 ```
 
-Repeated `-t` ANDs; `-x` subtracts. The same selector works on `run` and `status`:
+Repeat `-t` to require every given tag. Use `-x` to exclude a tag. The same options work with `run` and `status`.
 
 ```bash
 doma run crystal -x archived -- shards update
@@ -138,7 +136,7 @@ done
 doma list -t buildable
 ```
 
-A "compiles right now" view that auto-expires.
+The `buildable` tag expires seven days after the last successful check that tagged the directory.
 
 ## Backup before a risky import
 
@@ -147,12 +145,12 @@ doma export --json -o ~/doma-pre-restore-$(date +%s).json
 doma import some-snapshot.json --replace --yes
 ```
 
-If `--replace` was the wrong call, `doma import ~/doma-pre-restore-*.json --replace --yes` puts you back.
+To restore the backup, pass its exact filename to `doma import` with `--replace --yes`.
 
-## Find dead entries without committing to a sweep
+## Find entries for missing paths
 
 ```bash
 doma list --check | grep '\[gone\]'
 ```
 
-`prune --gone` is the destructive form; `--check` is the report. Use the report to decide whether the disk is just unmounted or the path is genuinely gone.
+`--check` reports missing paths. Check whether an external drive is disconnected before removing entries with `doma prune --gone`.

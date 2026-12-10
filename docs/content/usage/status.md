@@ -8,7 +8,7 @@ weight = 5
 doma status [<tag>]
 ```
 
-`status` is the read-only twin of [`run`](../run/): where `run` executes a command across a tagged set, `status` reports each directory's git state — branch, ahead/behind vs upstream, a dirty-file count, stashes, and how long ago the last commit was — in one table.
+`status` reports the branch, commits ahead of or behind upstream, changed paths, stash entries, and last commit age for each matching Git repository.
 
 ```
 $ doma status work
@@ -20,7 +20,7 @@ $ doma status work
 4 repos · 1 dirty · 1 ahead · 1 gone
 ```
 
-With no tag, every tracked directory is scanned. Pass a tag (positionally or with `-t`) to narrow; tag globs work the same as `run`/`list` (`doma status 'work/*'`).
+With no tag, doma checks every registered directory. Pass a tag as a positional argument or with `-t` to narrow the list. Globs follow the same rules as `run` and `list`, as in `doma status 'work/*'`.
 
 ## What each column means
 
@@ -33,7 +33,7 @@ With no tag, every tracked directory is scanned. Pass a tag (positionally or wit
 | branch | current branch, or `(detached)` for a detached HEAD |
 | `↓N ↑M` | N commits behind / M ahead of upstream (omitted when in sync or no upstream) |
 | `≡N stashed` | N stash entries (omitted when none; needs git 2.35+) |
-| `3d ago` | age of the last commit on `HEAD` — what you haven't touched in a while |
+| `3d ago` | age of the last commit on `HEAD` |
 
 ## Just the dirty ones
 
@@ -41,9 +41,9 @@ With no tag, every tracked directory is scanned. Pass a tag (positionally or wit
 doma status work --dirty
 ```
 
-`--dirty` hides everything clean, leaving only repos with uncommitted work — the fast answer to "what did I leave unfinished across all my work repos?"
+`--dirty` shows only repositories with uncommitted changes.
 
-To act on that set rather than just look at it, select it with `@dirty`:
+Use `@dirty` to pass the same filter to `run` or `list`.
 
 ```bash
 doma run work -t @dirty -- git stash
@@ -62,7 +62,7 @@ doma status @unreleased                # commits since the latest tag — what's
 
 ## Fresh ahead/behind
 
-`status` never touches the network, so `↓N` and `@behind` are as of your last fetch. To refresh first, sweep a fetch over the same set:
+`status` compares each branch against the local copy of its upstream ref. Fetch the matching repositories first if you need current ahead and behind counts.
 
 ```bash
 doma run work --parallel --no-header -- git fetch -q && doma status work
@@ -70,13 +70,13 @@ doma run work --parallel --no-header -- git fetch -q && doma status work
 
 ## Speed
 
-Each repo is probed with two quick git calls (`git status`, plus `git log -1` for the commit age), run in parallel (CPU-count workers by default). Tune with `--jobs N` on slow disks or very large sets:
+doma checks repositories in parallel with `git status` and `git log -1`. It defaults to one worker per CPU. Set `--jobs N` to limit concurrency on slow disks or when checking many repositories.
 
 ```bash
 doma status --jobs 4
 ```
 
-`status` shells out to your installed `git`; if git isn't on `PATH` it stops with a single clear error rather than reporting every repo as a non-repo.
+`status` needs `git` on `PATH` and exits with an error if it cannot find it.
 
 ## Scripting
 

@@ -1,10 +1,10 @@
 +++
 title = "Shell integration"
-description = "Make doma cd actually change your shell's working directory."
+description = "Enable doma cd in Bash, Zsh, or Fish."
 weight = 3
 +++
 
-`doma cd` is a small shell function, not a binary subcommand — a child process can't change its parent shell's cwd. The function takes a tag, calls `doma list -t <tag> --pick` to resolve it to one path, then runs `cd` for you.
+`doma cd` is a shell function. It uses `doma list --pick` to select a directory, then calls `cd` in your current shell.
 
 ## One-shot install
 
@@ -12,7 +12,7 @@ weight = 3
 doma setup install
 ```
 
-Detects your shell from `$SHELL` and appends an `eval` line (between marker comments) to `~/.zshrc`, `~/.bashrc`, or `~/.config/fish/config.fish`. Idempotent.
+`doma setup install` detects your shell from `$SHELL` and adds the initialization block to `~/.zshrc`, `~/.bashrc`, or `~/.config/fish/config.fish`. It skips the file if the block is already present.
 
 Restart your shell or source the rc file, then:
 
@@ -40,7 +40,7 @@ For scripts and one-offs, use `list --pick` inline:
 cd "$(doma list -t crystal --pick)"
 ```
 
-`--pick` prints exactly one path: the only match if there's one, an interactive picker if you're on a TTY, or, if you're piping, it exits 4 instead of guessing — add `--first` to take the most-recent match (with a stderr advisory).
+`--pick` prints one path after a successful selection. With multiple matches, it opens the picker when stdin is a terminal. Without a terminal on stdin, it exits with code 4 by default. Pass `--first` to take the first match in sort order, which defaults to most recently used. If several paths match, `--first` also prints a warning to stderr.
 
 ## Uninstalling
 
@@ -52,4 +52,4 @@ The wrapper block is bracketed by sentinel comments:
 # <<< doma shell integration <<<
 ```
 
-Delete those lines and restart your shell.
+Delete the entire block, including both comments, and restart your shell.
