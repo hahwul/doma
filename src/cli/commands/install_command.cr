@@ -59,7 +59,10 @@ module Doma::CLI
         end
       end
 
-      Doma::Installer.install!(plan)
+      if Doma::Installer.install!(plan) == :already_installed
+        Doma::Logger.info "doma is already wired into #{plan.rc_path}"
+        return
+      end
       Doma::Logger.success "installed to #{plan.rc_path}"
       Doma::Logger.info "restart your shell, or run: source #{Process.quote(plan.rc_path)}"
     end

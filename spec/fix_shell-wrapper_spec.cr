@@ -108,6 +108,18 @@ describe "shell wrapper regressions" do
     end
   end
 
+  {"bash", "zsh"}.each do |shell|
+    it "[#{shell}] removes the handoff file when cd fails under errexit" do
+      pending! "binary not built" unless File.exists?(SW_BIN)
+      pending! "#{shell} not installed" unless Process.find_executable(shell)
+      sw_seed do |home|
+        r = sw_sh(shell, POSIX_INIT + "set -e\ndoma cd nonexistent\nexit 99", home, {"TMPDIR" => home})
+        r[:status].exit_code.should eq(3)
+        Dir.glob(File.join(home, "doma.cd.*")).should be_empty
+      end
+    end
+  end
+
   it "[fish] same behaviors" do
     pending! "binary not built" unless File.exists?(SW_BIN)
     pending! "fish not installed" unless Process.find_executable("fish")

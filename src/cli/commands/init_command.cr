@@ -95,8 +95,8 @@ module Doma::CLI
           # presence also tells the TUI footer that Enter really does `cd`.
           local __doma_cd_file __doma_target __doma_rc
           __doma_cd_file="$(command mktemp "${TMPDIR:-/tmp}/doma.cd.XXXXXX")" || return $?
-          DOMA_CD_FILE="$__doma_cd_file" command doma ${__doma_g[@]+"${__doma_g[@]}"} "$@"
-          __doma_rc=$?
+          __doma_rc=0
+          DOMA_CD_FILE="$__doma_cd_file" command doma ${__doma_g[@]+"${__doma_g[@]}"} "$@" || __doma_rc=$?
           # A suffix keeps command substitution from stripping trailing newlines.
           __doma_target="$(command cat "$__doma_cd_file" 2>/dev/null; builtin printf '.')"
           __doma_target="${__doma_target%.}"
