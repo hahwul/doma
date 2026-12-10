@@ -57,7 +57,7 @@ describe "Database#rename_tag" do
         sleep 250.milliseconds
         process
       end
-      child.not_nil!.wait.exit_code.should eq(3)
+      child.as(Process).wait.exit_code.should eq(3)
       err.to_s.should contain("tag not found: original")
       db.tag_names.should eq(["new-owner"])
     end
