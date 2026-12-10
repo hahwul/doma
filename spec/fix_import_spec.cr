@@ -2,10 +2,11 @@ require "./spec_helper"
 
 private FIX_IMPORT_BIN = File.expand_path("../bin/doma", __DIR__)
 
-private def fix_import_run(args : Array(String), home : String, input : Process::Stdio = Process::Redirect::Close)
+private def fix_import_run(args : Array(String), home : String, input : Process::Stdio = Process::Redirect::Close, path : String? = nil)
   stdout = IO::Memory.new
   err = IO::Memory.new
   env = {"DOMA_HOME" => home, "DOMA_NO_TUI" => "1", "DOMA_DB" => File.join(home, "doma.db"), "DOMA_CONFIG" => File.join(home, "config.toml")}
+  env["PATH"] = path if path
   status = Process.run(FIX_IMPORT_BIN, args, env: env, input: input, output: stdout, error: err)
   {out: stdout.to_s, err: err.to_s, status: status}
 end
@@ -31,6 +32,29 @@ private def with_cli_home(&)
 end
 
 describe "import fixes" do
+  it "previews a first import without creating the configured database or home" do
+    with_cli_home do |root|
+      home = File.join(root, "uninitialized")
+      with_snapshot(%({"version":2,"entries":[{"path":"/fix/preview","tags":["work"]}]})) do |snap|
+        r = fix_import_run(["import", snap, "--dry-run"], home)
+        r[:status].success?.should be_true
+        r[:out].should contain("1 new, 0 existing")
+        File.exists?(home).should be_false
+      end
+    end
+  end
+
+  it "previews clones without a git executable" do
+    with_cli_home do |home|
+      snapshot = {version: 2, entries: [{path: File.join(home, "repo"), tags: ["work"], remote: "/source/repo"}]}
+      with_snapshot(snapshot.to_json) do |snap|
+        r = fix_import_run(["import", snap, "--clone", "--dry-run"], home, path: home)
+        r[:status].success?.should be_true
+        r[:out].should contain("would clone /source/repo")
+      end
+    end
+  end
+
   # Bug 24
   it "rejects an extra positional file instead of silently dropping it" do
     with_cli_home do |home|

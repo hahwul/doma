@@ -129,6 +129,15 @@ module Doma
       end
     end
 
+    def self.open_memory : Database
+      raw = DB.open("sqlite3://%3Amemory%3A?foreign_keys=on&max_pool_size=1")
+      Migrations.run(raw)
+      new(raw)
+    rescue ex
+      raw.try &.close
+      raise ex
+    end
+
     # An empty file is fine — SQLite initializes it on first write.
     private def self.sqlite_file?(path : String) : Bool
       return true if File.size(path).zero?

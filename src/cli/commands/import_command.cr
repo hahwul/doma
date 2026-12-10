@@ -69,11 +69,17 @@ module Doma::CLI
       end
 
       # Before anything is written, not after the database is already merged.
-      if clone && !Doma::GitStatus.available?
+      if clone && !dry_run && !Doma::GitStatus.available?
         raise Doma::Error.new("git executable not found on PATH", hint: "`--clone` shells out to git")
       end
 
-      clonable = Doma::Database.open do |db|
+      db_path = Doma::Config.db_path
+      db = if dry_run && !File.exists?(db_path)
+             Doma::Database.open_memory
+           else
+             Doma::Database.open(db_path)
+           end
+      clonable = begin
         result = Doma::Importer.from_file(db, file, mode: mode, dry_run: dry_run)
         if dry_run
           verb = mode == Doma::Importer::Mode::Replace ? "replace" : "merge"
@@ -95,6 +101,8 @@ module Doma::CLI
           )
         end
         result.clonable
+      ensure
+        db.close
       end
 
       return if clonable.empty?
