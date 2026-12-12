@@ -7,7 +7,7 @@ This patch release improves recovery after interrupted commands and reduces memo
 ### Reliability
 
 - `run --json` saves `@failed` before writing results, so a reader that closes the pipe early leaves the correct retry list. Large captures spill to a private temporary file and keep their original directory order (#106).
-- Interrupted deletions and restores recover on the next trash operation. `prune --gone` rechecks directories before removing them, and a concurrent purge can no longer restore a stale entry (#105, #106).
+- Interrupted deletions and restores recover on the next trash operation. `prune --gone` rechecks directories before removing them, and `trash restore` rejects entries purged by another process (#105, #106).
 - `import --replace` rolls back invalid snapshots. Previews avoid changes to the database, clones skip occupied destinations, and exports refuse to overwrite the active database (#74, #85, #88, #91, #96, #103).
 - Concurrent configuration edits and tag renames preserve other writers’ changes. Git status counts untracked files, and shell integration handles paths containing newlines (#75, #87, #98, #100, #102).
 
