@@ -51,6 +51,8 @@ Adding the tag again with a TTL resets its expiration. Adding it without a TTL m
 
 `doma rm <path>` and `doma prune --gone` save removed records in `<DOMA_HOME>/trash.jsonl` for seven days. If you removed the wrong entry or pruned entries while an external drive was unplugged, find them with `doma trash list` and restore each entry with `doma trash restore <id>`. Pass `--hard` to skip the trash.
 
+If doma stops during a deletion or restore, the next trash operation checks `trash.pending` against a commit marker in SQLite and finishes recovery. Keep the pending file in place. If you share a home across databases, run `doma trash list` with the original `DOMA_DB` and `DOMA_HOME` to complete recovery before switching databases.
+
 ## Path source for the rest of your shell
 
 Use `doma list` to pass registered paths to shell scripts or other tools.

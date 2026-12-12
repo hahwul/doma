@@ -26,6 +26,31 @@ private def with_home(&)
 end
 
 describe "doma rm soft-delete" do
+  it "keeps argument order when trashing a batch and restores the last argument first" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      env = {"DOMA_HOME" => home}
+      paths = %w[a b c].map { |name| File.join(File.realpath(home), name) }
+      paths.each { |path| Dir.mkdir(path) }
+      run(["add", *paths, "-t", "team"], env)[:status].success?.should be_true
+      run(["rm", *paths.reverse], env)[:status].success?.should be_true
+      records = JSON.parse(run(["trash", "list", "--json"], env)[:out]).as_a
+      records.map(&.["path"].as_s).should eq(paths)
+      run(["trash", "restore"], env)[:status].success?.should be_true
+      run(["list", "-t", "team", "--paths"], env)[:out].chomp.should eq(paths.first)
+    end
+  end
+
+  it "keeps partial success and reports duplicate arguments as misses" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      env = {"DOMA_HOME" => home}
+      run(["add", home, "-t", "team"], env)[:status].success?.should be_true
+      run(["rm", home, home], env)[:status].exit_code.should eq(3)
+      JSON.parse(run(["trash", "list", "--json"], env)[:out]).as_a.size.should eq(1)
+    end
+  end
+
   it "[bare rm] writes the entry to the trash and removes from db" do
     pending! "binary not built" unless File.exists?(DOMA_BIN)
     with_home do |home|
@@ -337,7 +362,9 @@ describe "Doma::Trash.restore! TTL handling" do
 
       # Snapshot carries a long-lapsed deadline for the same tag.
       stale = Time.utc.to_unix - 3600
-      Doma::Trash.restore!(db, trash_entry(path, ["keep"], {"keep" => stale}), merge: true)
+      snapshot = trash_entry(path, ["keep"], {"keep" => stale})
+      Doma::Trash.add!(snapshot)
+      Doma::Trash.restore!(db, snapshot, merge: true)
 
       # DO NOTHING keeps the live binding: `keep` stays permanent, so it
       # has no expiry. The pre-fix DO UPDATE would have stamped it with
@@ -352,7 +379,9 @@ describe "Doma::Trash.restore! TTL handling" do
       id = db.directories.first.id
 
       future = Time.utc.to_unix + 86_400
-      Doma::Trash.restore!(db, trash_entry(path, ["temp"], {"temp" => future}), merge: true)
+      snapshot = trash_entry(path, ["temp"], {"temp" => future})
+      Doma::Trash.add!(snapshot)
+      Doma::Trash.restore!(db, snapshot, merge: true)
 
       db.tag_expirations(id, include_past: true)["temp"]?.should eq(future)
     end
@@ -361,7 +390,9 @@ describe "Doma::Trash.restore! TTL handling" do
   it "[fresh restore] re-applies the snapshot's TTL on a not-yet-registered path" do
     with_trash_env do |db, path|
       future = Time.utc.to_unix + 86_400
-      Doma::Trash.restore!(db, trash_entry(path, ["temp"], {"temp" => future}))
+      snapshot = trash_entry(path, ["temp"], {"temp" => future})
+      Doma::Trash.add!(snapshot)
+      Doma::Trash.restore!(db, snapshot)
 
       id = db.directories.first.id
       db.tag_expirations(id, include_past: true)["temp"]?.should eq(future)
