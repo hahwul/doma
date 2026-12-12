@@ -5,3 +5,27 @@
 3. Commit your changes (`git commit -am 'Add some feature'`)
 4. Push to the branch (`git push origin my-new-feature`)
 5. Create a new Pull Request
+
+## Local checks
+
+Build the CLI before running the specs. The picker tests use Python 3's standard library to drive a pseudo-terminal.
+
+```sh
+shards install --frozen
+shards build
+crystal spec
+crystal tool format --check
+./lib/ameba/bin/ameba.cr
+```
+
+The Linux regression job uses a release binary and disposable databases. Run it locally with the following commands.
+
+```sh
+shards build --release --no-debug
+python3 bench/regression.py
+python3 bench/stress.py --seconds 30
+```
+
+The benchmark measures five runs per command after warm-up on 100,000 directories with three tags each. It checks that path-only listings take less than 65% of the JSON listing time and that peak child RSS stays under 64 MiB. Compare results on the same machine before changing either limit.
+
+The stress test pauses a prune while another process moves a registration, then runs two writers alongside listing and export readers. Increase `--seconds` for a longer run. The synchronization check uses Linux `/proc`.

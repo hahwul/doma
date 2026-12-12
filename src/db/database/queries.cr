@@ -53,6 +53,63 @@ class Doma::Database
     rows.map { |row| build_entry(row) }
   end
 
+  # For path pipelines with at most one literal tag, skip tag hydration.
+  def each_path(tag : String?, sort : SortBy, include_expired : Bool, &)
+    scope = if tag
+              expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+              "JOIN directory_tags dt ON dt.directory_id = d.id " \
+              "JOIN tags t ON t.id = dt.tag_id WHERE t.name = ?#{expiry}"
+            else
+              ""
+            end
+    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}", args: tag ? [tag] : nil) do |row|
+      yield row.read(String)
+    end
+  end
+
+  # Include lapsed tags so the caller can derive both the visible rows and
+  # the expiry footer from the same snapshot. IN prevents duplicate rows
+  # when a glob matches more than one tag on the same directory.
+  def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, &)
+    scope = if tag
+              op = TagGlob.pattern?(tag) ? "GLOB" : "="
+              "WHERE d.id IN (SELECT f.directory_id FROM directory_tags f " \
+              "JOIN tags ft ON ft.id = f.tag_id WHERE ft.name #{op} ?)"
+            else
+              ""
+            end
+    each_tagged_entry(@db, scope, tag ? [tag] : nil, order_clause(sort)) { |entry| yield entry }
+  end
+
+  # Read the directory columns just once per group. The two LEFT JOINs
+  # preserve untagged paths. The same reader runs inside the deletion
+  # transaction to capture the exact tags and TTLs sent to the trash.
+  private def each_tagged_entry(source, scope, args, order, &)
+    current = nil
+    source.query_each(<<-SQL, args: args) do |row|
+      SELECT d.id, t.name, dt.expires_at, d.short_id, d.path, d.basename, d.created_at, d.last_used_at
+      FROM directories d
+      LEFT JOIN directory_tags dt ON dt.directory_id = d.id
+      LEFT JOIN tags t ON t.id = dt.tag_id
+      #{scope}
+      #{order}, t.name
+      SQL
+      id, tag, expiry = row.read(Int64, String?, Int64?)
+      entry = current
+      unless entry && entry.id == id
+        yield entry if entry
+        short_id, path, base, created, used = row.read(String, String, String, Int64, Int64)
+        entry = Entry.new(id, short_id, path, base, [] of String, created, used)
+      end
+      if tag
+        entry.tags << tag
+        (entry.expirations ||= {} of String => Int64)[tag] = expiry if expiry
+      end
+      current = entry
+    end
+    current.try { |entry| yield entry }
+  end
+
   # A single SQLite statement gives export a consistent view of tags
   # and deadlines even when another shell re-tags a directory mid-read.
   # Filter on the join so untagged and fully expired paths survive.
@@ -113,17 +170,10 @@ class Doma::Database
     @db.query_all("SELECT name FROM tags ORDER BY name", as: String)
   end
 
-  # Single-row lookup by canonical path. Tags include expired ones so
-  # `info` and the trash snapshot see every association; callers that
-  # need TTLs compose with `tag_expirations`.
+  # Include all associations and their deadlines in a single read.
   def find_entry(path : String) : Entry?
-    @db.query_one?(
-      <<-SQL, path, as: ENTRY_ROW
-        SELECT #{ENTRY_COLUMNS}, #{TAGS_GROUP_CONCAT_ALL}
-        FROM directories d
-        WHERE d.path = ?
-        SQL
-    ).try { |row| build_entry(row) }
+    each_tagged_entry(@db, "WHERE d.path = ?", [path], "ORDER BY d.id") { |entry| return entry }
+    nil
   end
 
   # Resolves a short_id prefix to matching directories. Backs
@@ -144,15 +194,7 @@ class Doma::Database
     rows.map { |row| build_entry(row) }
   end
 
-  # A filtered listing only needs to know whether to widen the query.
-  def expired_tags? : Bool
-    @db.scalar("SELECT EXISTS(SELECT 1 FROM directory_tags WHERE #{IS_EXPIRED})").as(Int64) == 1
-  end
-
-  # Number of `directory_tags` rows whose TTL has lapsed, optionally
-  # only on directories `ids`. The list command passes the entries
-  # `--include-expired` would show, so its "N tag(s) hidden by TTL"
-  # banner counts what that flag would actually change, not the whole DB.
+  # Count lapsed associations, optionally scoped to the given directories.
   def expired_tag_count(ids : Array(Int64)? = nil) : Int64
     return @db.scalar("SELECT COUNT(*) FROM directory_tags WHERE #{IS_EXPIRED}").as(Int64) unless ids
 
@@ -183,11 +225,7 @@ class Doma::Database
   # honors the flag end-to-end.
   def search(query : String, *, tag : String? = nil, sort : SortBy = SortBy::Path, include_expired : Bool = false) : Array(Entry)
     q = query.unicode_normalize(:nfc).downcase
-    directories(tag, sort: sort, include_expired: include_expired).select! do |e|
-      e.path.unicode_normalize(:nfc).downcase.includes?(q) ||
-        e.basename.unicode_normalize(:nfc).downcase.includes?(q) ||
-        e.tags.any?(&.unicode_normalize(:nfc).downcase.includes?(q))
-    end
+    directories(tag, sort: sort, include_expired: include_expired).select!(&.matches_query?(q))
   end
 
   # Include lapsed deadlines when inspecting or trashing a directory.

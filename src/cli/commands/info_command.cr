@@ -83,7 +83,7 @@ module Doma::CLI
           # An existing `./<name>` *is* a filesystem path, so it gets the
           # plain not-registered answer rather than some other entry.
           if name_like?(raw) && !dir?(canonical) && (info = resolve_by_search(db, raw))
-            render_entry(db, info, json_mode, raw)
+            render_entry(info, json_mode, raw)
             return
           end
 
@@ -113,7 +113,7 @@ module Doma::CLI
           )
         end
 
-        render_entry(db, info, json_mode, raw)
+        render_entry(info, json_mode, raw)
       end
     end
 
@@ -145,11 +145,11 @@ module Doma::CLI
     # Fetch the entry's tags/TTLs/existence and emit it — shared by the
     # direct-lookup path and the bare-name search fallback so the two
     # can't render differently.
-    private def render_entry(db : Doma::Database, info : Doma::Entry, json_mode : Bool, raw : String)
+    private def render_entry(info : Doma::Entry, json_mode : Bool, raw : String)
       # Show every TTL — including past ones — so an expired tag
       # doesn't silently disappear from the detail view. The render
       # layer marks "expired" rows distinctly.
-      ttl_map = db.tag_expirations(info.id, include_past: true)
+      ttl_map = info.expirations || {} of String => Int64
       exists = dir?(info.path)
 
       if json_mode

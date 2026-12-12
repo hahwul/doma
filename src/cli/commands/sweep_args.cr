@@ -43,9 +43,6 @@ module Doma::CLI
 
     # The sets one `git status` probe answers. Public so `status` can filter
     # on the probe it runs anyway instead of probing twice.
-    # ponytail: outside `status` each set probes on its own, so
-    # `-t @dirty -t @ahead` runs git twice on the survivors — memoize per
-    # path if that bites.
     STATUS_SETS = {
       "@dirty"  => ->(s : Doma::GitStatus::Status) { s.dirty > 0 },
       "@ahead"  => ->(s : Doma::GitStatus::Status) { s.ahead > 0 },
@@ -77,37 +74,38 @@ module Doma::CLI
       {tags, sets}
     end
 
-    # Applied after tag filtering, and with the cheap `@failed` file read
-    # before the git sets, so git only probes what's left.
+    # Apply file membership first. A worker owns one path and reuses its
+    # status for both include and exclude predicates, in selector order.
     def self.apply_sets(entries : Array(Doma::Entry), includes : Array(String), excludes : Array(String),
                         jobs : Int32? = nil) : Array(Doma::Entry)
-      includes.sort_by { |s| s == "@failed" ? 0 : 1 }.each do |s|
-        members = members(s, entries, jobs)
-        entries = entries.select { |e| members.includes?(e.path) }
+      return entries if includes.empty? && excludes.empty?
+      if includes.includes?("@failed") || excludes.includes?("@failed")
+        failed = Doma::LastRun.failed.to_set
+        entries = entries.select do |e|
+          failed.includes?(e.path) ? !excludes.includes?("@failed") : !includes.includes?("@failed")
+        end
       end
-      excludes.sort_by { |s| s == "@failed" ? 0 : 1 }.each do |s|
-        members = members(s, entries, jobs)
-        entries = entries.reject { |e| members.includes?(e.path) }
-      end
-      entries
-    end
 
-    private def self.members(set : String, entries : Array(Doma::Entry), jobs : Int32?) : Set(String)
-      return Doma::LastRun.failed.to_set if set == "@failed"
-      # Without git every probe reads "not a member", and `-x @dirty` would
-      # quietly exclude nothing — refuse instead.
+      selectors = (includes + excludes).uniq.reject("@failed")
+      return entries if selectors.empty?
       unless Doma::GitStatus.available?
         raise Doma::Error.new("git executable not found on PATH",
-          hint: "#{set} shells out to git; install it or put it on your PATH")
+          hint: "#{selectors.first} shells out to git; install it or put it on your PATH")
       end
-      # One git call per candidate, overlapped like `status`. The probes
-      # never raise; a missing dir or non-repo is simply not a member.
-      by_status = STATUS_SETS[set]?
-      hits = Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |e|
-        member = by_status ? by_status.call(Doma::GitStatus.probe(e.path)) : (Doma::GitStatus.commits_since_tag(e.path) || 0) > 0
-        e.path if member
+      hits = Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |entry|
+        status = nil
+        matches = selectors.all? do |name|
+          member = if predicate = STATUS_SETS[name]?
+                     status ||= Doma::GitStatus.probe(entry.path)
+                     predicate.call(status)
+                   else
+                     (Doma::GitStatus.commits_since_tag(entry.path) || 0) > 0
+                   end
+          member ? !excludes.includes?(name) : !includes.includes?(name)
+        end
+        entry if matches
       end
-      hits.compact.to_set
+      hits.compact
     end
 
     # "'a' AND 'b', excluding 'c'" — for not-found and dry-run messages.

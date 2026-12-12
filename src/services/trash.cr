@@ -60,41 +60,66 @@ module Doma
       File.join(Doma::Config.home, "trash.jsonl")
     end
 
-    # Build a snapshot of an entry from the live database, in the shape
-    # `add!` expects. Returns nil if the path isn't currently registered
-    # (callers should check this before issuing the actual delete so the
-    # trash row mirrors what was removed).
     def snapshot(db : Doma::Database, abs_path : String) : Entry?
-      info = db.find_entry(abs_path)
-      return unless info
-      tags = info.tags
-      expirations = db.tag_expirations(info.id, include_past: true)
-      Entry.new(
-        deleted_at: Time.utc.to_unix,
-        short_id: info.short_id,
-        path: info.path,
-        basename: info.basename,
-        last_used_at: info.last_used_at,
-        tags: tags,
-        expirations: expirations,
-        created_at: info.created_at,
-      )
+      db.find_entry(abs_path).try { |info| snapshot(info, Time.utc.to_unix) }
     end
 
-    # Append snapshots to the trash file after applying retention.
+    private def snapshot(info : Doma::Entry, now : Int64) : Entry
+      Entry.new(now, info.short_id, info.path, info.basename, info.last_used_at, info.tags,
+        info.expirations || {} of String => Int64, info.created_at)
+    end
+
+    # Match restore's lock order (trash first, then SQLite). Keep the
+    # lock through commit so nobody else can append or consume these
+    # snapshots before we know the transaction succeeded.
+    def remove!(db : Doma::Database, candidates : Array(Doma::Entry), *, missing_only : Bool = false, prune : Bool = true)
+      return candidates if candidates.empty?
+      with_lock do
+        recoverable_entries(prune: true) if prune
+        offset = nil
+        begin
+          db.remove_selected!(candidates, missing_only: missing_only) do |selected|
+            now = Time.utc.to_unix
+            append do |io, size|
+              offset = size
+              selected.each { |info| io.puts snapshot(info, now).to_json }
+            end
+          end
+        rescue ex
+          # Restore the entire suffix in one operation, including a
+          # partially written line. Earlier identical records survive.
+          if size = offset
+            File.open(file_path, "r+") do |io|
+              io.truncate(size)
+              io.fsync
+            end
+          end
+          raise ex
+        end
+      end
+    rescue ex : File::Error
+      raise ConfigError.new("cannot update trash in #{Doma::Config.home}: #{ex.message}")
+    end
+
     def add!(entry : Entry | Array(Entry), *, prune : Bool = true)
       additions = entry.is_a?(Entry) ? [entry] : entry
       return if additions.empty?
       with_lock do
         recoverable_entries(prune: true) if prune
-        File.open(file_path, "a+", perm: 0o600) do |io|
-          # A previous partial write may have left no record separator.
-          if io.size > 0
-            io.seek(-1, IO::Seek::End)
-            io << '\n' unless io.read_byte == 0x0a
-          end
-          additions.each { |addition| io.puts addition.to_json }
+        append { |io, _| additions.each { |addition| io.puts addition.to_json } }
+      end
+    end
+
+    private def append(&)
+      File.open(file_path, "a+", perm: 0o600) do |io|
+        size = io.size
+        if size > 0
+          io.seek(-1, IO::Seek::End)
+          io << '\n' unless io.read_byte == 0x0a
         end
+        yield io, size
+        io.flush
+        io.fsync
       end
     end
 

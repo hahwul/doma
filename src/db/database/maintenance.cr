@@ -24,11 +24,7 @@ class Doma::Database
     )
     rows.compact_map do |row|
       id, short_id, path, basename = row
-      Dir.exists?(path) ? nil : Entry.new(id, short_id, path, basename, [] of String)
-    rescue File::Error
-      # EACCES on a parent (locked dir, TCC, unmounted share): the path
-      # may well still exist, so it is not "dead" — never sweep it.
-      nil
+      Entry.new(id, short_id, path, basename, [] of String) if missing_directory?(path)
     end
   end
 
@@ -74,24 +70,52 @@ class Doma::Database
     removed
   end
 
-  # Deletes an explicit set of directory rows by id, in one transaction,
-  # and reports how many were actually removed. Trusts the caller's set
-  # verbatim rather than re-stating the filesystem, so `prune --gone`
-  # deletes exactly the rows it listed (and snapshotted to the trash): a
-  # second independent stat pass could diverge from the first (e.g. a
-  # path reappearing on a remounted disk between the two).
+  # Revalidate the identity under BEGIN IMMEDIATE. A concurrent move keeps
+  # the id, and replacing a registration can reuse its path. Neither is the
+  # row the caller selected. Never wait for the trash lock inside this block.
+  def remove_selected!(candidates : Array(Entry), *, missing_only : Bool, &) : Array(Entry)
+    selected = [] of Entry
+    return selected if candidates.empty?
+    transaction do |cnn|
+      expected = candidates.to_h { |e| {e.id, {e.path, e.short_id}} }
+      Sql.each_batch(expected.keys) do |batch|
+        scope = "WHERE d.id IN (#{Sql.placeholders_for(batch.size)})"
+        each_tagged_entry(cnn, scope, batch, "ORDER BY d.id") do |entry|
+          next unless expected[entry.id] == {entry.path, entry.short_id}
+          next if missing_only && !missing_directory?(entry.path)
+          selected << entry
+        end
+      end
+      next if selected.empty?
+      yield selected
+      count = remove_ids_tx(cnn, selected.map(&.id))
+      raise ConflictError.new("could not remove every selected directory") unless count == selected.size
+    end
+    selected
+  end
+
+  private def missing_directory?(path : String) : Bool
+    !Dir.exists?(path)
+  rescue File::Error
+    false
+  end
+
+  # Low-level removal for callers that explicitly intend to remove by id.
   def remove_ids!(ids : Array(Int64)) : Int32
     return 0 if ids.empty?
     removed = 0
-    @db.transaction do |tx|
-      cnn = tx.connection
-      Sql.each_batch(ids) do |batch|
-        placeholders = Sql.placeholders_for(batch.size)
-        result = cnn.exec("DELETE FROM directories WHERE id IN (#{placeholders})", args: batch)
-        removed += result.rows_affected.to_i
-      end
-      cleanup_orphans_tx(cnn)
+    transaction { |cnn| removed = remove_ids_tx(cnn, ids) }
+    removed
+  end
+
+  private def remove_ids_tx(cnn : DB::Connection, ids : Array(Int64)) : Int32
+    removed = 0
+    Sql.each_batch(ids) do |batch|
+      placeholders = Sql.placeholders_for(batch.size)
+      result = cnn.exec("DELETE FROM directories WHERE id IN (#{placeholders})", args: batch)
+      removed += result.rows_affected.to_i
     end
+    cleanup_orphans_tx(cnn)
     removed
   end
 

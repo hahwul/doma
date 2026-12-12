@@ -139,11 +139,10 @@ describe "CLI exit codes match error classes" do
     status.exit_code.should eq(1)
   end
 
-  it "user-cancelled selection → 130 (SIGINT convention)" do
-    # Hard to drive interactive cancel from a spec without a PTY harness;
-    # we exercise the closest deterministic equivalent: the cancellation
-    # path the runner takes when the picker reports cancelled. Skipped
-    # here as it requires terminal interaction.
-    pending! "needs PTY harness"
+  it "restores the terminal and returns 130 on cancellation or the selected path on Enter" do
+    pending! "binary not built" unless File.exists?(bin)
+    pending! "PTY checks require Python 3" unless Process.find_executable("python3")
+    Process.run("python3", [File.join(__DIR__, "picker_pty.py"), bin],
+      error: Process::Redirect::Inherit).success?.should be_true
   end
 end
