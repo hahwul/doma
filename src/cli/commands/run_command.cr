@@ -148,10 +148,10 @@ module Doma::CLI
           # Preview rows carry no exit code — nothing ran. `dry_run` is
           # always present (in both modes) so a consumer can tell a
           # preview from a result without inspecting which keys exist.
-          rows = targets.map do |entry|
-            {path: entry.path, dry_run: true}
+          JSON.build(STDOUT) do |json|
+            json.array { targets.each { |entry| {path: entry.path, dry_run: true}.to_json(json) } }
           end
-          puts rows.to_json
+          puts
           return
         end
         # Summary on STDERR so STDOUT stays pure paths (pipeable like
@@ -369,12 +369,16 @@ module Doma::CLI
       # `--fail-fast` truncates `results` to a prefix of `targets`, so
       # zipping by index stays correct — the array just ends early, and
       # the missing directories are the ones that never ran.
-      rows = results.map_with_index do |result, i|
-        {path: targets[i].path, exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr, dry_run: false}
+      JSON.build(STDOUT) do |json|
+        json.array do
+          results.each_with_index do |result, i|
+            next if result.exit_code == NOT_RUN
+            {path: targets[i].path, exit_code: result.exit_code, stdout: result.stdout,
+             stderr: result.stderr, dry_run: false}.to_json(json)
+          end
+        end
       end
-      # Directories Ctrl-C kept from starting get no row, but they go into
-      # @failed below like everything else that didn't pass.
-      puts rows.reject { |row| row[:exit_code] == NOT_RUN }.to_json
+      puts
       Doma::LastRun.save(@not_passed)
       results.count { |r| r.exit_code != 0 }
     end

@@ -73,6 +73,7 @@ module Doma::CLI
       # `@dirty` / `@ahead` / `@behind` filter from the probe this command
       # runs anyway instead of probing every repo twice; `--dirty` is `@dirty`.
       probe_sets, tags = tags.partition { |t| SweepArgs::STATUS_SETS.has_key?(t) }
+      probe_excludes, other_excludes = excludes.partition { |t| SweepArgs::STATUS_SETS.has_key?(t) }
       probe_sets << "@dirty" if dirty_only && !probe_sets.includes?("@dirty")
       filtered = !tags.empty? || !excludes.empty?
 
@@ -87,10 +88,12 @@ module Doma::CLI
       end
 
       entries, all_tags = Doma::Database.open do |db|
-        {SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs), db.tag_names}
+        {SweepArgs.select(db, tags, other_excludes, Doma::Database::SortBy::Path, jobs), db.tag_names}
       end
 
-      if entries.empty?
+      states = probe_all(entries, jobs)
+      states.reject! { |s| probe_excludes.any? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } }
+      if states.empty?
         if filtered
           raise Doma::NotFoundError.new(
             tags.empty? ? "nothing left after excluding #{SweepArgs.excluded(excludes)}" : "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
@@ -103,7 +106,6 @@ module Doma::CLI
         end
       end
 
-      states = probe_all(entries, jobs)
       # A gone path or non-repo probes as NON_GIT, which is in none of them.
       states = states.select { |s| probe_sets.all? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } }
       # Commit age is a second git call, so only for the rows that survived.
@@ -238,7 +240,7 @@ module Doma::CLI
     end
 
     private def emit_json(states : Array(RepoState))
-      str = JSON.build do |json|
+      JSON.build(STDOUT) do |json|
         json.array do
           states.each do |s|
             json.object do
@@ -270,7 +272,7 @@ module Doma::CLI
           end
         end
       end
-      puts str
+      puts
     end
   end
 end
