@@ -577,10 +577,17 @@ module Doma::CLI
 
       # Action dispatchers (setup, config, trash). Plus the secondary
       # `config get/set/unset` → key dispatcher.
+      # Fish 4.0's __fish_seen_subcommand_from can match "set" inside
+      # "setup". Offer actions only after the exact command, skipping
+      # global switches and stopping once an action has been supplied.
+      lines << "function __doma_needs_action"
+      lines << "    set -l words (string match -v -- '-*' (commandline -opc)[2..])"
+      lines << "    test (count $words) -eq 1; and test \"$words[1]\" = \"$argv[1]\""
+      lines << "end"
       COMMAND_SPEC.each do |spec|
         next if spec.actions.empty?
         actions_str = spec.actions.join(' ')
-        lines << "complete -c doma -n '__fish_seen_subcommand_from #{spec.name}; and not __fish_seen_subcommand_from #{actions_str}' " \
+        lines << "complete -c doma -n '__doma_needs_action #{spec.name}' " \
                  "-a '#{actions_str}' -d '#{spec.name} action'"
       end
       lines << "complete -c doma -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from get set unset; and test (count (commandline -opc)) -le 3' " \

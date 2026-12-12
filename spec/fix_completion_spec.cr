@@ -187,13 +187,15 @@ describe "completion fixes" do
     pending! "binary not built" unless File.exists?(DOMA_BIN)
     pending! "fish not on PATH" unless FISH_OK
     res = fish([
-      "doma add d/",               # 26
-      "doma import d/f",           # 26
-      "doma mark -p d/p",          # 26
-      "doma export -o d/f",        # 26
-      "doma prune --",             # 95
-      "doma status --",            # 95
-      "doma ls --pi",              # 31
+      "doma add d/",        # 26
+      "doma import d/f",    # 26
+      "doma mark -p d/p",   # 26
+      "doma export -o d/f", # 26
+      "doma prune --",      # 95
+      "doma status --",     # 95
+      "doma ls --pic",      # 31 (Fish 4 also fuzzy-matches --pi to --print0)
+      "doma --no-color setup ",
+      "doma list -t setup ",       # a tag value is not an action dispatcher
       "doma setup init ",          # 59
       "doma config set selector ", # 60 (prints nothing)
     ])
@@ -205,6 +207,7 @@ describe "completion fixes" do
       "--expired|--gone|--hard",
       "--dirty|--exclude|--jobs|--json|--tag",
       "--pick",
+      "completion|init|install",
       "bash|fish|zsh",
     ])
   end
