@@ -1,0 +1,41 @@
+# doma
+
+> Directory tag manager — put your directories on the cutting board (Crystal CLI)
+
+This is documentation for doma, an open-source directory tag manager written in Crystal. Content is provided under the MIT license.
+
+## Pages
+
+- [doma](https://doma.hahwul.com/): Tag project directories, check Git status, and run commands across related projects.
+
+## AI agents
+
+- [AI skill](https://doma.hahwul.com/ai/skill/): The bundled SKILL.md teaches a coding agent when to query doma and when to skip it.
+
+## Reference
+
+- [Commands](https://doma.hahwul.com/reference/commands/): All doma subcommands at a glance.
+- [Configuration](https://doma.hahwul.com/reference/config/): Schema for ~/.config/doma/config.yml.
+- [Environment](https://doma.hahwul.com/reference/env/): Environment variables doma honors.
+- [Troubleshooting](https://doma.hahwul.com/reference/troubleshooting/): Diagnose common problems with shell integration, tags, configuration, and snapshots.
+
+## Start
+
+- [Comparison](https://doma.hahwul.com/start/comparison/): How doma differs from multi-repo tools (mani, gita, myrepos) and from directory jumpers (zoxide, autojump, fzf).
+- [Concepts](https://doma.hahwul.com/start/concepts/): How doma stores directory paths, applies tags, tracks recency, and handles removals.
+- [Installation](https://doma.hahwul.com/start/installation/): Install doma via Homebrew, AUR, Snap, prebuilt binary, container, or from source.
+- [Quickstart](https://doma.hahwul.com/start/quickstart/): Tag a directory, find it again, and run a command in every directory with the same tag.
+- [Shell integration](https://doma.hahwul.com/start/shell-integration/): Enable doma cd in Bash, Zsh, or Fish.
+
+## Usage
+
+- [Navigation](https://doma.hahwul.com/usage/navigation/): Resolve a tagged directory to a single path with list --pick, then cd to it via the shell wrapper.
+- [Pipelines](https://doma.hahwul.com/usage/pipelines/): Pass doma paths and tags to shell loops, xargs, and jq.
+- [Recipes](https://doma.hahwul.com/usage/recipes/): Examples for updating repositories, bookmarking reviews, and backing up tags.
+- [Bulk run](https://doma.hahwul.com/usage/run/): Execute a command in every directory under a tag, sequentially or in parallel.
+- [Search & stats](https://doma.hahwul.com/usage/search-and-stats/): Substring search across paths and tags, plus the stats summary.
+- [Snapshots](https://doma.hahwul.com/usage/snapshots/): Export and import doma's database — for backup, version control, or moving to a new machine.
+- [Git status](https://doma.hahwul.com/usage/status/): See the working-tree state of every repo under a tag at a glance.
+- [Tagging directories](https://doma.hahwul.com/usage/tagging/): Add tags to directories, derive them automatically from basename or git remote, and manage them as your collection grows.
+- [TTL & marks](https://doma.hahwul.com/usage/ttl-and-marks/): Set an expiration for a tag or use mark to tag a directory for seven days.
+

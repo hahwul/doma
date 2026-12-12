@@ -1,0 +1,1782 @@
+# doma
+Directory tag manager — put your directories on the cutting board (Crystal CLI)
+
+Base URL: https://doma.hahwul.com
+
+This is documentation for doma, an open-source directory tag manager written in Crystal. Content is provided under the MIT license.
+
+---
+
+Title: AI agents
+URL: https://doma.hahwul.com/ai/
+Source: content/ai/_index.md
+
+doma lets a coding agent look up project directories by the tags you've assigned to them.
+
+## Find the projects for a request
+
+> **You:** Update the Crystal version to 1.20 in CI for all my Crystal projects.
+
+The agent checks which tag matches "Crystal projects", then lists directories with that tag.
+
+```bash
+$ doma tags --names | grep -i crystal
+crystal
+
+$ doma list -t crystal --paths
+/Users/me/Projects/doma
+/Users/me/Projects/sandbox
+/Users/me/Projects/cr-utils
+```
+
+The agent can then edit the CI config in each returned directory. The same lookup works for requests such as "run tests across my work projects" or "open my most recently used Crystal repo".
+
+## Installing the skill
+
+See [AI skill](./skill/) for the bundled `SKILL.md`, what it teaches the agent, and how to install it for Claude Code or other agents.
+
+---
+
+Title: AI skill
+URL: https://doma.hahwul.com/ai/skill/
+Source: content/ai/skill.md
+
+[`skills/doma/SKILL.md`](https://github.com/hahwul/doma/blob/main/skills/doma/SKILL.md) describes how a coding agent can use doma. It follows the Claude Code skill format and uses Markdown with YAML front matter.
+
+## What it teaches the agent
+
+1. Use `doma list -t TAG --paths` to resolve requests such as "my Crystal projects" to a list of directories.
+2. Use `--paths` for one path per line, `-0` for NUL-separated paths, or `--json` for metadata such as short IDs, tags, and timestamps.
+3. Handle errors using [exit codes](../../reference/commands/#exit-codes). A list query with no matches still exits with code 0.
+4. Use `doma run --json` to capture each directory's stdout, stderr, and exit code in input order, even with `--parallel`.
+5. Pass paths directly to the agent's tools. Use `doma list --pick` to select one path and `doma list --paths` to return every match.
+6. Use CLI commands that can run unattended. Bare `doma` and `doma tui` can wait for input in a terminal. Set `DOMA_NO_TUI=1` to make bare `doma` print help.
+7. Use `add` and `mark` only when the user wants to track or bookmark a directory.
+8. Ask before pruning entries, replacing the database, or permanently deleting entries. The agent needs the user's authorization even when a command such as `prune --gone` or `prune --expired` runs without a confirmation prompt.
+
+## Install
+
+The recommended path is [Vercel Skills](https://github.com/vercel-labs/skills):
+
+```bash
+npx skills add hahwul/doma
+```
+
+Restart your agent session after installing the skill.
+
+To install manually, copy the skill from a local checkout or symlink it.
+
+```bash
+# copy into your agent's skill dir
+cp -r skills/doma ~/.claude/skills/
+
+# or symlink so updates land automatically
+ln -s "$(pwd)/skills/doma" ~/.claude/skills/doma
+```
+
+The path above is for Claude Code. Substitute your agent's equivalent (e.g. `~/.codex/skills/`, project-local `.skills/`).
+
+## Adapting for other agents
+
+If your agent uses a different rules format, copy the table that maps user requests to doma commands into its rules file.
+
+---
+
+Title: Reference
+URL: https://doma.hahwul.com/reference/
+Source: content/reference/_index.md
+
+- [Commands](./commands/) — every subcommand and flag.
+- [Configuration](./config/) — `~/.config/doma/config.yml` schema.
+- [Environment](./env/) — `DOMA_HOME`, `DOMA_DB`, `DOMA_CONFIG`, `NO_COLOR`, etc.
+- [Troubleshooting](./troubleshooting/) — common errors and how to fix them.
+
+---
+
+Title: Commands
+URL: https://doma.hahwul.com/reference/commands/
+Source: content/reference/commands.md
+
+| Command | Purpose |
+|---|---|
+| `add [<path>]` | Register a path (defaults to `.`) with one or more tags. |
+| `mark [-p <path>] <tag> ...` | Tag a directory with temporary (7-day) tags. Defaults to cwd. |
+| `rm <path>` | Remove tag(s) from a path, or drop the path entirely. |
+| `prune --gone\|--expired` | Bulk-delete entries whose path is missing, or tag rows past their TTL. |
+| `move <old> <new>` | Move a registered path; tags carry over. |
+| `tags` | List tags with usage counts (`--all` adds single-directory basename tags). |
+| `rename <old> <new>` | Rename a tag, or merge into an existing one. |
+| `list [<query>]` | List or search directories (`--pick` to resolve to one path). |
+| `info [<path>]` | Show one entry's details (tags, TTLs, last-used). Defaults to cwd. |
+| `stats` | Top tags + recently added/used paths. |
+| `run <tag> -- <cmd>` | Run a command in every tagged directory. |
+| `export` | Dump the database (JSON or YAML). |
+| `import <file>` | Load a snapshot (`--merge` or `--replace`). |
+| `trash <action>` | Recover from `rm` or empty the soft-delete store. |
+| `config <action>` | Read or write `config.yml` keys from the CLI. |
+| `setup install` | Append the shell wrapper to your rc file. |
+| `setup init <shell>` | Print the shell wrapper for manual install. |
+| `setup completion <shell>` | Print a shell completion script. |
+| `doctor` | Check the install (paths, config, DB). |
+| `version` / `help` | Show version / help. |
+
+Run `doma setup install` to enable `doma cd <tag>` in your shell.
+
+## Global flags
+
+| Flag | Effect |
+|---|---|
+| `-q`, `--quiet` | Suppress success/info output (errors still print). |
+| `-v`, `--verbose`, `--debug` | Print debug traces to stderr. |
+| `--no-color` | Force color off. |
+| `--color` | Force color on (defaults to TTY auto-detect). |
+
+doma honors the `NO_COLOR` environment variable by default.
+
+## `add`
+
+```
+doma add [<path> ...] [-r] [-t TAG ...] [--ttl DUR | --tmp]
+                     [--auto-tag] [--git-tag] [--project-tag] [--dry-run] [--json]
+```
+
+- `-t TAG`: add a tag. Repeatable; comma-separated also works (`-t a,b`).
+- `--ttl DUR`: tag expires after `DUR` (e.g. `30s`, `5m`, `1h`, `7d`, `2w`).
+- `--tmp`: alias for `--ttl 7d`.
+- `--auto-tag` / `--no-auto-tag`: include the basename as a tag.
+- `--git-tag` / `--no-git-tag`: derive host and repo tags from `.git/config`.
+- `--project-tag` / `--no-project-tag`: tag by project type from marker files (`shard.yml`→`crystal`, `Cargo.toml`→`rust`, `go.mod`→`go`, `package.json`→`node`, `pyproject.toml`/`setup.py`/`requirements.txt`→`python`, `Gemfile`→`ruby`, `mix.exs`→`elixir`, `pom.xml`/`build.gradle`→`java`, `build.gradle.kts`→`kotlin`, `Package.swift`→`swift`, `composer.json`→`php`, `CMakeLists.txt`→`cpp`). Config: `auto_tag.project`.
+- `-r`, `--recursive`: register every git repo at or under each `<path>` instead of `<path>` itself. A repo is a leaf (nothing inside it is listed); hidden dirs, `node_modules`/`vendor`/`target`/`dist`/`build`, and symlinks aren't descended; at most 4 levels deep. A root with no repos exits 3.
+- `-n`, `--dry-run`: resolve and print without writing.
+- `--json`: structured output (array of results including `short_id` per path). `mark` forwards this flag. Useful for agents that want the stable ID immediately.
+
+## `mark`
+
+```
+doma mark [-p PATH] (<tag> [<tag> ...] | -t TAG [-t TAG ...])
+```
+
+Equivalent to `doma add <path> -t TAG ... --tmp`. Path defaults to cwd; `-p PATH` marks elsewhere. 7-day TTL. Tags accept positional or `-t/--tag`; both forms may be mixed.
+
+## `rm`
+
+```
+doma rm <path> [<path> ...] [-t TAG ...] [--hard]
+```
+
+- `<path>` alone: drop the path and all its tags (snapshotted to trash by default).
+- `<path> -t TAG`: untag.
+- `--hard`: skip the trash and delete permanently.
+
+## `prune`
+
+```
+doma prune (--gone | --expired) [--hard]
+```
+
+- `--gone`: remove entries whose path no longer exists (snapshotted to trash for 7 days; recover with `doma trash list` / `doma trash restore <id>`).
+- `--expired`: Remove expired tag assignments and delete any tag names that are no longer used.
+- `--hard`: skip the trash on `--gone`.
+
+The two flags are mutually exclusive.
+
+## `list`
+
+```
+doma list [<query>] [-t TAG]... [-x TAG]... [--by path|recent|tag]
+                    [--check] [--include-expired]
+                    [--json] [--paths] [-0]
+                    [--pick [--first | --builtin] [--query Q]]
+```
+
+- `<query>`: substring match across path/basename/tag.
+- `-t TAG`: exact tag (or glob if `*` / `?` is present). Repeat to AND.
+- `-x TAG`, `--exclude TAG`: drop directories carrying TAG (glob ok). Repeatable.
+- `--by`: sort/group key.
+  - `path` (default): alphabetical by path.
+  - `recent` (aliases: `used`, `recency`): most-recently-used first.
+  - `tag`: group output under per-tag headers. Entries with multiple tags appear under each; entries with no active tags collect under `(no tags)` at the end. Notes:
+    - Incompatible with `--pick`.
+    - With `--json`, the result is an object keyed by tag name (`""` for untagged) instead of a flat array.
+    - With `--paths` / `-0`, paths are emitted in tag-sorted order with duplicates collapsed.
+    - Only **active** tags create headers — TTL-expired tags are hidden unless `--include-expired` is set, so an entry whose only tags have expired falls into `(no tags)` by default.
+    - Combining with `-t TAG` filters which entries appear, but each surviving entry still renders under every tag it carries (not only `TAG`).
+- `--check`: annotate entries whose path is gone with `[gone]`.
+- `--include-expired`: include tag rows whose TTL has elapsed.
+- `--json` / `--paths` / `-0`: machine-readable forms (see [Pipelines](../../usage/pipelines/)). JSON rows carry `short_id`, `path`, `basename`, `tags`, `created_at`, and `last_used_at` (epoch seconds; `last_used_at` is `0` when the entry has never been picked), plus `expirations` for TTL'd tags and `exists` under `--check`.
+- `--pick`: resolve to a single path on stdout. `--first` for deterministic auto-pick, `--builtin` to force the picker even off-TTY.
+
+## `info`
+
+```
+doma info [<path-or-short-id>] [--json]
+```
+
+Defaults to `.`. Accepts either a path or a short_id (full or unique prefix). Prints short_id, canonical path, tags (with TTL or `~expired` suffix), `created_at`, `last_used_at`, and an `exists` check. Exits 3 when not registered. If the entry is in the trash, surfaces the trash short_id and a restore hint.
+
+With `--json`, stdout contains a JSON object. A match has `"found": true`. A missing or ambiguous match has `"found": false` and includes the input, error, and hint. The command exits with code 3 for a missing entry or code 2 for an ambiguous bare name.
+
+## `run`
+
+```
+doma run (<tag> | -t TAG)... [-x TAG]... [--fail-fast] [--parallel [--jobs N]] [--no-header]
+                          [-n | --dry-run] [--json] -- <cmd> [args...]
+```
+
+`--` is required. `--fail-fast` is sequential-only. One tag goes positionally; AND more with repeatable `-t/--tag`, and drop directories with repeatable `-x/--exclude` (`run crystal -x archived -- …`). Both flags also split on commas (`-x archived,tmp`), as in `list`; glob patterns (`*`, `?`) work in every position. An include tag is required — `-x` alone would sweep everything else.
+
+Dynamic sets work wherever a tag does, in `list`, `run`, and `status`: `@failed` (directories that failed the last `doma run`), `@dirty` (git repos with uncommitted changes), `@ahead` (ahead of the upstream; a branch with no upstream is not a member), `@behind` (behind the upstream as of the last fetch — doma never fetches), and `@unreleased` (commits since the nearest tag; a repo with no tags is not a member). An unknown `@name` exits 2. Shell completion offers the sets after `-t`, `-x`, and the positional tag of `run` / `status`.
+
+- `--jobs N`: cap concurrency under `--parallel` (default: CPU count).
+- `--no-header`: Hide directory headers and success markers. Failures still appear on stderr.
+- `-n`, `--dry-run`: print the target directories without running anything.
+- `--json`: capture each directory's streams and emit one row per directory — `{"path", "exit_code", "stdout", "stderr", "dry_run"}` — in stable input order even under `--parallel`. Implies `--no-header`. See [Bulk run](../../usage/run/).
+
+## `status`
+
+```
+doma status [<tag> | -t TAG]... [-x TAG]... [--dirty] [--jobs N] [--json]
+```
+
+Reports each tagged directory's git working-tree state — branch, ahead/behind vs upstream, dirty-file count, stash count, and the age of the last commit. No tag scans every tracked directory; `-t` ANDs more tags and `-x` drops directories carrying a tag, as in `run`. `--dirty` shows only repos with uncommitted changes. Probes run in parallel (`--jobs` to tune; default CPU count) by shelling out to `git`; non-git and missing paths are surfaced too. See [Git status](../../usage/status/).
+
+## `export` / `import`
+
+```
+doma export [--json | --yaml] [--portable] [-o FILE]
+doma import <file> [--merge | --replace] [--clone] [-n | --dry-run] [-y | --yes]
+```
+
+`--replace` without `--yes` requires a TTY confirmation.
+
+`export --portable` writes `~/`-relative paths and each repo's `origin` URL; `import --clone` then `git clone`s entries that aren't on disk. See [Snapshots](../../usage/snapshots/).
+
+## `trash`
+
+```
+doma trash list [--json]
+doma trash restore <short_id> [--merge]
+doma trash empty [--older DUR] [--json]
+```
+
+`rm <path>` writes to the trash by default — `trash list` shows what's recoverable (newest first). Use `--json` for machine-readable output (array of entries with `short_id`, `path`, `tags`, `deleted_at`, `expirations`, etc.). `trash restore` brings an entry back. Use `--merge` if the path is already re-registered with different tags. `empty` purges everything (optionally `--json` for `{"purged": N}`); `empty --older 7d` purges only old entries.
+
+Anything older than 7 days is auto-pruned on the next trash op.
+
+## `config`
+
+```
+doma config get <key>
+doma config set <key> <value>
+doma config unset <key>
+doma config list
+doma config edit
+doma config path
+```
+
+Keys: `db_path`, `selector`, `auto_tag.basename`, `auto_tag.git` (see [Configuration](../config/) for what each does).
+
+`set` / `unset` rewrite `config.yml` and don't preserve comments — use `config edit` to open the file in `$EDITOR` for hand-edits.
+
+## `setup`
+
+```
+doma setup install [<shell>] [-y | --yes] [-n | --dry-run]
+doma setup init <bash|zsh|fish>
+doma setup completion <bash|zsh|fish>
+```
+
+## `doctor`
+
+```
+doma doctor
+```
+
+Reports paths (home / config / DB), config-file status, and database stats (directories, tags, missing-on-disk count, schema version).
+
+## Exit codes
+
+Use the exit code to handle failures in scripts. Error messages may change between releases.
+
+| Code | Means | Typical cause |
+|---|---|---|
+| 0 | Success — including an empty result set | `list -t X` matched nothing |
+| 1 | Generic failure | unknown flag or command; `run` had at least one directory exit non-zero |
+| 2 | Validation | invalid tag name, conflicting output flags, `add` given a non-directory |
+| 3 | Not found | `info` / `rm` on an unregistered path; `list --pick` matched nothing |
+| 4 | Conflict / ambiguous | `list --pick` matched several directories with no TTY and no `--first` |
+| 5 | Config | unreadable or invalid `config.yml`, bad `DOMA_*` variable |
+| 6 | Import | malformed snapshot file |
+| 130 | Cancelled | Ctrl-C in an interactive picker |
+| 141 | Broken pipe | the reader closed early, e.g. `doma list \| head -1` |
+
+`doma list -t nothing` exits with code 0 when no directories match. It prints a note to stderr, or returns `[]` on stdout with `--json`. To check whether there are results, read the output.
+
+`rm --hard`, `prune --gone --hard`, `import --replace`, and `trash empty` require confirmation. In a non-interactive session, they exit with code 1 unless you pass `-y` or `--yes`, or set `DOMA_YES=1`.
+
+---
+
+Title: Configuration
+URL: https://doma.hahwul.com/reference/config/
+Source: content/reference/config.md
+
+doma reads `~/.config/doma/config.yml` on startup. Set `DOMA_CONFIG` to use another file. Every field has a default, so the file is optional. doma reports an error if it encounters an unknown key.
+
+You can edit it by hand, or use [`doma config`](../commands/#config) to read and write keys from the CLI.
+
+## Full schema
+
+```yaml
+# Where the SQLite database lives. Defaults to <home>/doma.db.
+db_path: ~/.config/doma/doma.db
+
+# Picker strategy.
+# - auto    : for multiple matches, open the picker on a TTY or exit 4 without one.
+# - builtin : force the picker for multiple matches, even without a TTY on stdin.
+# - first   : always pick the first match (scriptable).
+selector: auto
+
+# Default behavior for tag derivation flags. CLI flags
+# (--auto-tag / --no-auto-tag, --git-tag / --no-git-tag,
+#  --project-tag / --no-project-tag) override.
+auto_tag:
+  basename: false
+  git: false
+  project: false   # shard.yml → crystal, Cargo.toml → rust, ...
+```
+
+## Where doma writes
+
+| Path | Override env | Notes |
+|---|---|---|
+| `~/.config/doma/` | `DOMA_HOME` | Parent dir for everything else. |
+| `~/.config/doma/doma.db` | `DOMA_DB` | SQLite database (WAL files: `.db-shm`, `.db-wal`). |
+| `~/.config/doma/config.yml` | `DOMA_CONFIG` | This file. |
+| `~/.config/doma/.cd-hint-shown` | — | Records whether doma already showed the shell setup hint. |
+
+doma expands `~` in paths from environment variables and the configuration file.
+
+## Migration
+
+doma uses `PRAGMA user_version` to track the database schema. When a release needs a schema change, doma applies the migration the first time it opens the database.
+
+The current schema version is reported under **Database** in `doma doctor`.
+
+---
+
+Title: Environment
+URL: https://doma.hahwul.com/reference/env/
+Source: content/reference/env.md
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `DOMA_HOME` | doma's config + state directory. | `~/.config/doma` |
+| `DOMA_DB` | Path to the SQLite database. | `<DOMA_HOME>/doma.db` |
+| `DOMA_CONFIG` | Path to `config.yml`. | `<DOMA_HOME>/config.yml` |
+| `NO_COLOR` | If set to a non-empty value, disables ANSI colors. Honored by default; `--color` overrides. | unset |
+| `COLUMNS` | Terminal width hint. Used by the picker for layout. | autodetected |
+| `SHELL` | Read by `setup install` to pick the right rc file. | from process env |
+
+doma expands `~` in `DOMA_HOME`, `DOMA_DB`, and `DOMA_CONFIG`.
+
+```bash
+DOMA_HOME=~/scratch-doma doma list   # works as expected
+```
+
+## Invalid paths
+
+doma reports a configuration error if a variable points to the wrong type of path.
+
+```
+$ DOMA_HOME=/etc/passwd doma list
+✗ DOMA_HOME points at a file, not a directory: /etc/passwd
+```
+
+```
+$ DOMA_DB=/var doma list
+✗ DOMA_DB points at a directory, not a file: /var
+```
+
+Both commands return exit code 5 for a configuration error.
+
+---
+
+Title: Troubleshooting
+URL: https://doma.hahwul.com/reference/troubleshooting/
+Source: content/reference/troubleshooting.md
+
+Run `doma doctor` to check which config and database files doma uses and whether the config loads.
+
+```bash
+doma doctor
+```
+
+## `doma cd` does nothing / "command not found"
+
+`doma cd` needs the shell function installed by `doma setup install`. Install it and restart the shell.
+
+```bash
+doma setup install     # auto-append the wrapper to your rc file
+exec $SHELL            # reload (or restart the terminal)
+```
+
+Run `type doma` to check that your shell loads it as a function. If the output shows the binary path, look for the `# >>> doma shell integration >>>` block in your shell's startup file.
+
+## "DOMA_HOME points at a file" / similar config errors
+
+Exit code 5 means doma's environment is misconfigured. The error message names exactly which variable and why:
+
+```
+✗ DOMA_HOME points at a file, not a directory: /etc/passwd
+```
+
+Correct the path or clear the variable with `unset DOMA_HOME` to use the default.
+
+## `doma list` shows nothing after a path moved
+
+If you moved a directory, update the registered path with `doma move /old /new` to keep its tags. If the directory was deleted, `doma list --check` marks it `[gone]`. Use `doma prune --gone` to move entries for missing paths to the trash for seven days.
+
+If the directory is on a temporarily disconnected drive, reconnect it before pruning. Its entry becomes usable again when the path is accessible.
+
+## "schema mismatch" or "version is higher than I understand" on import
+
+You're importing a snapshot from a newer doma than you're running. Upgrade doma (`brew upgrade doma`, or fetch the latest release) and retry. Lower-version snapshots are always readable; only newer ones are refused.
+
+## I deleted something I shouldn't have
+
+```bash
+doma trash list                  # what's recoverable
+doma trash restore <short_id>    # bring it back
+```
+
+`doma rm <path>` and `doma prune --gone` keep removed entries in the trash for seven days by default. If you used `--hard`, recover the entry from a previous `doma export` if you have one.
+
+## A tag I expected isn't matching
+
+Common causes:
+
+- **TTL elapsed.** Expired tags are hidden from `list` by default. Check with `doma list --include-expired`.
+- **Glob vs exact match.** `-t work/auth` is an exact match; `-t 'work/*'` is a glob. `*` matches within one segment, `**` crosses `/`, `?` is a single non-`/` character.
+- **Typo / case.** Tag matching is case-sensitive. `doma tags --names | grep -i ...` to confirm what's actually stored.
+
+## Picker doesn't open in a script
+
+With multiple matches and no terminal on stdin, the default selector exits with code 4. Narrow the filter to one match or pass `--first` to take the first result in sort order. When there are multiple matches, `--first` prints a warning to stderr unless you use `--quiet`. Use `--builtin` to force the interactive picker.
+
+## Auto-tag silently skipped
+
+`--auto-tag` tries to use the directory's basename. If the basename can't form a valid tag even after sanitization (e.g. `...`), doma skips it rather than erroring. Same for `--git-tag` when there's no `[remote "origin"]` in `.git/config`.
+
+If you wanted that tag, add it explicitly with `-t TAG`.
+
+## Database locked / "another doma is running"
+
+doma uses SQLite WAL with `busy_timeout`, so concurrent reads from multiple shells work fine. A lock is released when the process holding it exits, so a persistent lock means some doma (or other SQLite client) is still running — find and stop it. **Don't delete `*.db-wal` / `*.db-shm`**: the `-wal` file can hold committed writes not yet copied into `doma.db`, and deleting it loses them. Running any doma command replays it; to fold it in explicitly, `sqlite3 ~/.config/doma/doma.db 'PRAGMA wal_checkpoint(TRUNCATE);'`.
+
+## Reporting a bug
+
+Include the output of `doma doctor` and `doma version` in the issue so maintainers can see which version, config, and database you used.
+
+If you can reproduce the problem with a fresh database, use a temporary `DOMA_HOME` and `DOMA_DB`. Set both so the test also uses a separate trash file.
+
+```bash
+export DOMA_HOME=/tmp/doma-repro DOMA_DB=/tmp/doma-repro/doma.db
+doma add /some/path -t test
+doma list
+```
+
+---
+
+Title: Start
+URL: https://doma.hahwul.com/start/
+Source: content/start/_index.md
+
+doma lets you tag directories, find them by tag, and run a command in every directory with a given tag.
+
+- **[Installation](./installation/)** — Homebrew, source, prebuilt binary, container.
+- **[Quickstart](./quickstart/)** — `add`, `cd`, `list`, `run` in one walkthrough.
+- **[Shell integration](./shell-integration/)** — enable `doma cd` in your shell.
+- **[Concepts](./concepts/)** — paths, tags, recently used directories, and the trash.
+- **[Comparison](./comparison/)** — vs mani / gita / myrepos, and vs zoxide / fzf.
+
+---
+
+Title: Comparison
+URL: https://doma.hahwul.com/start/comparison/
+Source: content/start/comparison.md
+
+doma, [mani](https://github.com/alajmo/mani), [gita](https://github.com/nosarthur/gita), and [myrepos](https://myrepos.branchable.com/) all run commands across multiple directories. In doma, you build a group by tagging directories as you register them. You can also select directories by current Git state or by which ones failed the last run.
+
+## vs mani / gita / myrepos
+
+Based on each project's own documentation at the time of writing.
+
+| | doma | mani | gita | myrepos (`mr`) |
+|---|---|---|---|---|
+| Registering | CLI (`add`, `add -r`); no file to edit | `mani.yaml` you edit (`mani init` discovers repos) | CLI (`gita add`) | `.mrconfig` you edit, or `mr register` |
+| Grouping | tags; `-t` repeats to AND, `-x` excludes, globs | tags; boolean `--tags-expr` (and / or / not) | groups, context | by directory and config file; no tags |
+| Select by live state | yes — dynamic sets (`@dirty`, `@failed`, `@ahead`, `@behind`, `@unreleased`) | no | no (state is shown, not selectable) | a per-repo `skip` hook; a retry queue for commands that failed offline |
+| Run a command across the set | `run`, `--parallel --jobs N` | `exec`, `--parallel --forks N` | `shell`, `super` | `mr run`, `-j N` |
+| Named, reusable tasks | no, by design | yes (`tasks:`) | yes (`cmds.json`) | yes (custom commands in config) |
+| Status dashboard | `status` | no dedicated command (`exec … git status` as a table) | `gita ll` | `mr status` |
+| Machine-readable results | `--json` on `list`, `tags`, `info`, `stats`, `status`, `run` | table / markdown / html | not documented | not documented |
+| Recreate the set on a new machine | `export --portable` + `import --clone` | `mani sync` | `gita freeze` + `gita clone -f` | `mr checkout`, `mr bootstrap` |
+| Directories that aren't git repos | yes | yes (path-only projects) | git only | other VCSs (svn, hg, …) |
+| Expiring labels | TTL tags, `mark` | no | no | no |
+| Interactive UI | finder for jumping / picking | `mani tui` | no | no |
+| Runtime | single static binary | single binary | Python 3 | Perl script |
+
+### Where the others are stronger
+
+- **Shared configuration.** Teams can commit `mani.yaml` or `.mrconfig` to share a workspace definition. doma stores its directory list in a local SQLite database. Use `export --portable` and `import --clone` to recreate the list on another machine.
+- **Named tasks.** All three let you define a command once and call it by name. With doma, pass the command to `run`. Keep reusable tasks in a shell script, `justfile`, or `Makefile`.
+- **Tag expressions.** mani has boolean expressions over tags. doma has AND (`-t` repeated), NOT (`-x`), and globs, but no general OR.
+- **Other version control systems.** myrepos drives svn, mercurial, and more. doma's `status` and its git-derived sets only understand git (its `run` works on any directory).
+
+### Where doma is different
+
+- **No file to maintain.** A directory joins a set the moment you `doma add . -t work`. There is no manifest to open, and `add -r ~/Projects --project-tag` labels a whole tree by project type.
+- **Selecting by state.** `doma run @failed -- make test` runs tests in directories that failed the previous run. `doma run work -t @dirty -- git stash` stashes changes only in repositories tagged `work` that have uncommitted changes.
+- **Scripting.** `list`, `tags`, `info`, `stats`, `status`, and `run` support `--json`. Scripts and [coding agents](../../ai/) can handle errors using [exit codes](../../reference/commands/#exit-codes). Some destructive commands require explicit confirmation in unattended sessions.
+- **Labels that expire.** `doma mark spike` tags the current directory for a week; `--ttl` sets any lifetime. Useful for "the three repos I'm touching for this migration".
+- **Any directory.** You can tag a directory, navigate to it, and run commands in it even if it has no Git repository.
+
+### Which one
+
+- **mani** — a team shares one workspace definition, new machines should clone everything from it, and you want named tasks.
+- **gita** — the work is git-centric and you mostly want to delegate git subcommands to groups of repos.
+- **myrepos** — a long-lived `~/.mrconfig`, several version control systems, per-repo custom commands.
+- **doma** — the set is personal and changes often, you want to act on "whatever is dirty / failed / tagged X right now", or a script or agent needs structured results.
+
+You can use both tools in the same workspace. For example, use `mani.yaml` to define which repositories to clone, then tag the local checkouts with doma.
+
+## vs zoxide / autojump / z / fasd
+
+Directory jumpers such as zoxide learn from `cd` and rank matches by how often and how recently you visit them. fasd tracks files as well as directories.
+
+Use `z foo` to jump to a directory based on past visits. Use `doma cd <tag>` to find a tagged directory or `doma run <tag>` to run a command in the whole group. Each tool keeps its own list.
+
+## vs fzf
+
+fzf filters a list from stdin. Pipe your saved paths from `doma list --paths` into fzf, or use doma's built-in finder.
+
+```bash
+cd "$(doma list --paths | fzf)"   # fzf over doma-tracked directories
+doma cd                           # or doma's built-in finder
+```
+
+## When you don't need doma
+
+For a handful of directories, your shell or editor's project switcher may already be enough. Tags are useful when the same directories come up in several tasks.
+
+- You run the same command across a group, such as `shards build` in every Crystal project.
+- You want bookmarks that auto-expire (`mark spike` for the week).
+- You want an [AI coding agent](../../ai/) to use your tags to find the directories for a task.
+
+---
+
+Title: Concepts
+URL: https://doma.hahwul.com/start/concepts/
+Source: content/start/concepts.md
+
+## The unit is the path
+
+doma stores one record per canonical absolute directory path. The record has a short ID and timestamps and can have multiple tags. Removing a tag leaves the directory registered. Removing the record removes all its tags from the database.
+
+```
+path: /Users/me/Projects/doma
+  ├─ tags: crystal, cli
+  ├─ short_id: 0dc0db9          ← stable handle that survives renames
+  ├─ created_at, last_used_at
+  └─ exists?: true
+```
+
+doma expands `~`, resolves symlinks, and removes trailing slashes before storing a path. If your home directory is `/Users/me`, both `doma add ~/dotfiles` and `doma add /Users/me/dotfiles` refer to the same record.
+
+## Tags are many-to-many
+
+A directory can have several tags, and a tag can apply to several directories. Tags are stored as flat names. `doma tags --tree` displays names such as `work/proj-a` grouped by their slash-separated prefixes.
+
+```
+crystal     →  /a/proj-1, /a/proj-2, /b/sandbox
+work/auth   →  /work/auth-svc
+work/billing→  /work/billing-svc
+```
+
+## Frecency
+
+Selecting a directory with `doma list --pick` or `doma cd` updates its `last_used_at` timestamp.
+
+- The picker lists recently used directories first by default.
+- `doma list --by recent` lists directories in that same order.
+- `doma stats` shows the most recent selections under **Most used**.
+
+## TTL: tags can expire
+
+Use a time to live (TTL) for temporary tags such as `bookmark` or `code-review`. When the TTL expires, queries skip that tag on that directory by default. The directory and its other tags stay registered.
+
+```bash
+doma add . -t bookmark --ttl 7d   # bookmark expires in 7 days
+doma mark spike                   # shorthand: cwd, 7-day TTL
+```
+
+Adding the tag again with a TTL resets its expiration. Adding it without a TTL makes it permanent. See [TTL & marks](../../usage/ttl-and-marks/).
+
+## Soft delete
+
+`doma rm <path>` and `doma prune --gone` save removed records in `<DOMA_HOME>/trash.jsonl` for seven days. If you removed the wrong entry or pruned entries while an external drive was unplugged, find them with `doma trash list` and restore each entry with `doma trash restore <id>`. Pass `--hard` to skip the trash.
+
+If doma stops during a deletion or restore, the next trash operation checks `trash.pending` against a commit marker in SQLite and finishes recovery. Keep the pending file in place. If you share a home across databases, run `doma trash list` with the original `DOMA_DB` and `DOMA_HOME` to complete recovery before switching databases.
+
+## Path source for the rest of your shell
+
+Use `doma list` to pass registered paths to shell scripts or other tools.
+
+```bash
+doma list -t TAG --paths    # newline-separated, for `while read` / xargs
+doma list -t TAG -0         # NUL-separated, safe for paths with spaces
+doma list -t TAG --json     # structured: short_id, path, tags, expirations
+doma list -t TAG --pick     # exactly one path on stdout
+```
+
+`doma cd` uses `--pick` to select one directory. Scripts and [coding agents](../../ai/) can use `--paths` to get all directories with a given tag.
+
+## Where data lives
+
+doma stores its SQLite database at `~/.config/doma/doma.db` by default. Set `DOMA_DB` to use a different database. The optional YAML config is at `~/.config/doma/config.yml` by default. Databases that use the same `DOMA_HOME` share `<DOMA_HOME>/trash.jsonl`. doma applies schema migrations when it opens the database.
+
+Run `doma doctor` to see the current home, config, and database paths.
+
+## Related tools and workflows
+
+For automatic tracking based on directory visits, see the [comparison with zoxide and similar tools](../comparison/). Your shell handles project initialization and environment setup. To transfer your local database entries to another machine, use [snapshots](../../usage/snapshots/).
+
+## Next
+
+- [Quickstart](../quickstart/) — five-minute hands-on tour
+- [Comparison](../comparison/) — vs mani / gita / myrepos, and vs zoxide / fzf
+- [Tagging directories](../../usage/tagging/) — auto-tags, git remote derivation, glob filters
+
+---
+
+Title: Installation
+URL: https://doma.hahwul.com/start/installation/
+Source: content/start/installation.md
+
+## Homebrew
+
+macOS and Linux:
+
+```bash
+brew tap hahwul/doma
+brew install doma
+```
+
+## AUR (Arch Linux)
+
+The [`doma`](https://aur.archlinux.org/packages/doma) package tracks the latest tagged release and pulls the static x86_64 binary from GitHub:
+
+```bash
+# with an AUR helper
+paru -S doma
+# or
+yay -S doma
+
+# or manually
+git clone https://aur.archlinux.org/doma.git
+cd doma
+makepkg -si
+```
+
+## Snap
+
+```bash
+sudo snap install doma
+```
+
+The snap ships with `home`, `removable-media`, and `network` plugs. If you want doma to read or tag paths outside `$HOME` (e.g. `/mnt`, `/media`), connect the removable-media plug after install:
+
+```bash
+sudo snap connect doma:removable-media
+```
+
+## From source
+
+Requires [Crystal](https://crystal-lang.org/) 1.19 or newer and the SQLite headers.
+
+```bash
+git clone https://github.com/hahwul/doma.git
+cd doma
+shards install
+shards build --release --no-debug --production
+# output: ./bin/doma
+```
+
+## Prebuilt binaries
+
+Each [release](https://github.com/hahwul/doma/releases) includes Linux and macOS binaries for x86_64 and arm64. The Linux binaries are statically linked with musl and SQLite.
+
+`.deb`, `.rpm`, and `.apk` packages are published alongside the binaries:
+
+```bash
+# Debian / Ubuntu
+sudo dpkg -i doma_X.Y.Z_amd64.deb
+
+# RHEL / Fedora
+sudo rpm -i doma-X.Y.Z.x86_64.rpm
+
+# Alpine
+sudo apk add --allow-untrusted doma-X.Y.Z-x86_64.apk
+```
+
+## Container
+
+Multi-arch image at `ghcr.io/hahwul/doma`:
+
+```bash
+docker pull ghcr.io/hahwul/doma:latest
+docker run --rm -it \
+  -v "$HOME/.config/doma:/root/.config/doma" \
+  ghcr.io/hahwul/doma list
+```
+
+The volume mount stores the database on the host so it persists across container runs.
+
+## Verify the install
+
+```bash
+doma version
+doma doctor
+```
+
+`doma doctor` shows the paths doma uses, the configuration status, and the database size and record counts.
+
+```
+Paths
+     home                 /Users/me/.config/doma
+  ·  config               /Users/me/.config/doma/config.yml
+  ✓  database             /Users/me/.config/doma/doma.db
+
+Config
+     status               not present (using defaults)
+
+Database
+     size                 52.0 KB
+     directories          4
+     tags                 4
+     schema               v2
+```
+
+`✓` marks an existing file and `·` marks a missing one. If `config.yml` is missing, doma uses its defaults.
+
+---
+
+Title: Quickstart
+URL: https://doma.hahwul.com/start/quickstart/
+Source: content/start/quickstart.md
+
+## 1. Tag a directory
+
+```bash
+cd ~/Projects/doma
+doma add . -t crystal -t cli
+```
+
+`add` defaults to the current directory when you don't pass a path. Tags can repeat (`-t a -t b`) or be comma-separated (`-t a,b`).
+
+## 2. List tracked directories
+
+```bash
+doma list
+```
+
+You'll see one line per directory:
+
+```
+0dc0db9  /Users/me/Projects/doma   #cli #crystal
+```
+
+Each line shows the directory's short ID, its absolute path with symlinks resolved, and its tags prefixed with `#`.
+
+## 3. Check what you've tagged
+
+```bash
+doma info               # current directory's tags, TTLs, last-used
+doma tags               # every tag with its usage count
+```
+
+`doma info` shows the tags for the current directory. Use `doma tags --tree` to group tags such as `work/proj-a` and `work/proj-b` under `work/`.
+
+## 4. Jump back to it
+
+```bash
+doma cd crystal
+```
+
+If several directories match, type in the picker to filter them, use the arrow keys to move, and press Enter to select. Run `doma setup install` to enable `doma cd` in your shell. See [Shell integration](../shell-integration/).
+
+## 5. Run a command in every matching directory
+
+```bash
+doma run crystal --parallel -- shards build
+```
+
+For custom loops, `doma list -t crystal --paths` gives you one path per line (use `-0` for NUL-separated output).
+
+## 6. Mark something for the week
+
+```bash
+doma mark spike
+```
+
+`doma mark spike` is shorthand for `doma add . -t spike --tmp`. After seven days, the directory stops matching the `spike` tag in `doma list` by default.
+
+## Where to go next
+
+- [Shell integration](../shell-integration/) — enable `doma cd` in your shell
+- [Tagging directories](../../usage/tagging/) — auto-tags, git remote derivation, glob filters
+- [Pipelines](../../usage/pipelines/) — use doma with `xargs` and `jq`
+
+---
+
+Title: Shell integration
+URL: https://doma.hahwul.com/start/shell-integration/
+Source: content/start/shell-integration.md
+
+`doma cd` is a shell function. It uses `doma list --pick` to select a directory, then calls `cd` in your current shell.
+
+## One-shot install
+
+```bash
+doma setup install
+```
+
+`doma setup install` detects your shell from `$SHELL` and adds the initialization block to `~/.zshrc`, `~/.bashrc`, or `~/.config/fish/config.fish`. It skips the file if the block is already present.
+
+Restart your shell or source the rc file, then:
+
+```bash
+doma cd crystal
+```
+
+## Manual install
+
+`setup init` prints the wrapper to stdout:
+
+```bash
+# Bash / Zsh
+eval "$(doma setup init zsh)"
+
+# Fish
+doma setup init fish | source
+```
+
+## Without the wrapper
+
+For scripts and one-offs, use `list --pick` inline:
+
+```bash
+cd "$(doma list -t crystal --pick)"
+```
+
+`--pick` prints one path after a successful selection. With multiple matches, it opens the picker when stdin is a terminal. Without a terminal on stdin, it exits with code 4 by default. Pass `--first` to take the first match in sort order, which defaults to most recently used. If several paths match, `--first` also prints a warning to stderr.
+
+## Uninstalling
+
+The wrapper block is bracketed by sentinel comments:
+
+```
+# >>> doma shell integration >>>
+…
+# <<< doma shell integration <<<
+```
+
+Delete the entire block, including both comments, and restart your shell.
+
+---
+
+Title: Usage
+URL: https://doma.hahwul.com/usage/
+Source: content/usage/_index.md
+
+- [Tagging directories](./tagging/) — `add`, `mark`, auto-tags, git remote derivation
+- [Navigation](./navigation/) — picker, frecency, `--pick` / `--first` / `--builtin`
+- [TTL & marks](./ttl-and-marks/) — temporary tags that expire on their own
+- [Bulk run](./run/) — execute a command across every tagged directory
+- [Search & stats](./search-and-stats/) — finding paths and inspecting your collection
+- [Pipelines](./pipelines/) — use doma with shell loops, `xargs`, and `jq`
+- [Snapshots](./snapshots/) — export, import, and moving doma between machines
+- [Recipes](./recipes/) — examples for updating repositories, bookmarking reviews, and backing up tags
+
+---
+
+Title: Navigation
+URL: https://doma.hahwul.com/usage/navigation/
+Source: content/usage/navigation.md
+
+`doma list --pick` selects one matching directory and prints its path to stdout. The [shell wrapper](../../start/shell-integration/) uses the same selection rules for `doma cd <tag>`.
+
+## Select one directory
+
+```bash
+doma list -t crystal --pick     # one path on stdout (interactive if TTY)
+doma list --pick                # browse every registered directory
+doma list -t 'work/*' --pick    # glob-filtered set
+```
+
+Resolution rules:
+
+- **Single match** → that path is printed.
+- **Multiple matches + TTY** → built-in picker opens.
+- **Multiple matches without a TTY** return exit code 4 by default. Pass `--first` or run `doma config set selector first` to pick the first result in sort order. The default order is most recently used first. When doma picks the first of several matches, it warns on stderr unless you use `--quiet`.
+- **Zero matches** → exit code 3, NotFound error.
+
+If a path such as `~/Downloads` is unregistered and nothing matches, doma suggests registering it with `doma add`.
+
+## The picker
+
+The picker uses the `doma tui` finder and shows only matching directories.
+
+```
+▌ /Users/me/Projects/doma         #cli #crystal
+  /Users/me/Projects/sandbox      #crystal
+  /Users/me/Projects/cr-utils     #crystal
+3/3   ↑↓ move · enter pick · ^y copy · ? help · esc quit
+›
+```
+
+- Type to fuzzy-filter; the `tag:` / `-tag:` / `id:` / `path:` operators work here too (`?` for help).
+- ↑/↓ to move; Enter to pick; Esc / Ctrl-C to cancel.
+- Order is recency-first (or `--by`) until you type.
+
+## Skipping the picker
+
+```bash
+doma list -t crystal --pick --first       # most-recent without prompting
+doma list -t crystal --pick --builtin     # force picker even off-TTY
+doma list -t crystal --pick --query auth  # pre-filter the picker
+```
+
+## Frecency
+
+Every successful `--pick` updates `last_used_at` on the chosen directory. This timestamp determines the order of the following results.
+
+1. The picker's default order (most-recent first).
+2. `doma list --by recent`.
+3. The **Most used** section in `doma stats`.
+
+---
+
+Title: Pipelines
+URL: https://doma.hahwul.com/usage/pipelines/
+Source: content/usage/pipelines.md
+
+## Output modes for `list`
+
+| Flag | Output | Best for |
+|---|---|---|
+| `--paths` | one path per line | `while read`, `xargs`, `awk` |
+| `-0` / `--print0` | NUL-separated paths | `xargs -0` (paths with spaces) |
+| `--json` | structured JSON array | `jq`, scripts that need short_id / tags |
+| (default) | aligned text with short_id + tags | humans |
+
+`-0` implies `--paths`.
+
+## Pipeline examples
+
+### while-read loop
+
+```bash
+doma list -t crystal --paths | while read -r dir; do
+  (cd "$dir" && git pull)
+done
+```
+
+### NUL-safe xargs
+
+```bash
+doma list -t crystal -0 | xargs -0 -I{} sh -c 'cd "{}" && shards build'
+```
+
+### Filter with jq
+
+```bash
+doma list --json | jq -r '.[] | select(.tags | index("crystal")) | .path'
+doma list --json | jq -r '.[] | "\(.short_id)\t\(.path)"'
+```
+
+### Top 5 by recency
+
+```bash
+doma list --by recent --paths | head -5
+```
+
+## Tags-only pipelines
+
+```bash
+doma tags --names                     # one tag per line
+doma tags -0 | xargs -0 ...           # NUL-separated
+doma tags --json | jq -r '.[] | select(.count > 5) | .name'
+```
+
+## Selecting paths in scripts
+
+With multiple matches and no terminal on stdin, `doma list --pick` exits with code 4 by default. Narrow the filter to one directory or pass `--first` to select the first match in sort order. Use `--paths` to return every match.
+
+Use [`doma run --json`](../run/) to capture stdout, stderr, and the exit code for each directory.
+
+---
+
+Title: Recipes
+URL: https://doma.hahwul.com/usage/recipes/
+Source: content/usage/recipes.md
+
+## Monday morning: pull every active project
+
+```bash
+doma run work -- git -C . fetch --all --prune
+doma run work --parallel -- git pull --ff-only
+```
+
+Fetch updates in each repository, then pull in parallel. If a branch cannot fast-forward, the summary lists that repository as a failure.
+
+Use a loop if you want to pull only checkouts that are currently on `main`.
+
+```bash
+doma list -t work --paths | while read -r d; do
+  cd "$d" || continue
+  branch=$(git symbolic-ref --short HEAD 2>/dev/null) || continue
+  [ "$branch" = "main" ] && git pull --ff-only
+done
+```
+
+## Bookmark a PR's checkout for the review window
+
+```bash
+gh pr checkout 1234
+doma mark review-1234              # cwd, 7-day TTL
+# … review, comment, push fixes …
+doma rm . -t review-1234           # done; entry stays if you have other tags
+```
+
+For a longer review, use `doma add . -t review-1234 --ttl 30d`. Running the command again gives the tag another 30 days.
+
+## "What did I tag for the spike last week?"
+
+```bash
+doma list -t spike --include-expired --by recent
+```
+
+`--include-expired` shows expired tags that `prune --expired` has yet to remove.
+
+## Periodic cleanup (cron / launchd / systemd timer)
+
+Back up the database entries before removing expired tags and entries for missing paths.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+snap_dir="${HOME}/.doma-snapshots"
+mkdir -p "$snap_dir"
+doma export --json -o "${snap_dir}/$(date +%F).json"
+
+doma prune --expired -y
+doma prune --gone -y                # snapshotted to trash; recoverable for 7d
+```
+
+Schedule the script with cron, launchd, or a systemd timer. If cleanup removes an entry you still need, you can recover it from the exported snapshot.
+
+## Project-bootstrap: tag on `cd`
+
+If you want any directory you `cd` into and that contains `.doma-tags` to auto-register, add this to your shell rc *after* `doma setup install`:
+
+```bash
+chpwd_doma_autoadd() {
+  local f="$PWD/.doma-tags"
+  [ -f "$f" ] || return
+  local tags
+  tags=$(tr '\n' ',' < "$f" | sed 's/,$//')
+  doma add . -t "$tags" >/dev/null 2>&1
+}
+# zsh:
+autoload -U add-zsh-hook
+add-zsh-hook chpwd chpwd_doma_autoadd
+chpwd_doma_autoadd
+```
+
+Add a `.doma-tags` file with one tag per line. Commit it if you want the same tags on other checkouts that use the hook.
+
+## Snapshot to a dotfiles repo
+
+Commit a snapshot in your dotfiles repository so you can import it on a new machine.
+
+```bash
+# in your dotfiles repo
+doma export --json -o ./doma.json
+git add doma.json && git commit -m "doma: refresh snapshot"
+
+# on a new machine
+doma import ./doma.json --replace --yes
+```
+
+doma registers paths even if they are missing on the new machine. Run `doma list --check` to find entries marked `[gone]`.
+
+## Pick a project to open in your editor
+
+```bash
+doma list -t crystal --pick --by recent | xargs -I{} code {}
+```
+
+`--pick` resolves to one path (interactive picker if more than one match), recency-first. Swap `code` for `cursor`, `subl`, `idea`, etc.
+
+In zsh, you can save the command as a function.
+
+```bash
+function dcode() { code "$(doma list -t "${1:-}" --pick --by recent)" }
+dcode crystal
+```
+
+## Cross-tag pipelines
+
+"Every Crystal repo that I also marked as work":
+
+```bash
+doma list -t crystal -t work --paths
+```
+
+Repeat `-t` to require every given tag. Use `-x` to exclude a tag. The same options work with `run` and `status`.
+
+```bash
+doma run crystal -x archived -- shards update
+doma status 'work/*' -x 'work/legacy*' --dirty
+```
+
+## Run only on dirs that still build
+
+```bash
+doma list -t crystal --paths | while read -r d; do
+  cd "$d" || continue
+  shards check >/dev/null 2>&1 || continue
+  doma add . -t buildable --tmp     # 7d TTL bookmark
+done
+doma list -t buildable
+```
+
+The `buildable` tag expires seven days after the last successful check that tagged the directory.
+
+## Backup before a risky import
+
+```bash
+doma export --json -o ~/doma-pre-restore-$(date +%s).json
+doma import some-snapshot.json --replace --yes
+```
+
+To restore the backup, pass its exact filename to `doma import` with `--replace --yes`.
+
+## Find entries for missing paths
+
+```bash
+doma list --check | grep '\[gone\]'
+```
+
+`--check` reports missing paths. Check whether an external drive is disconnected before removing entries with `doma prune --gone`.
+
+---
+
+Title: Bulk run
+URL: https://doma.hahwul.com/usage/run/
+Source: content/usage/run.md
+
+```bash
+doma run <tag> -- <command> [args...]
+```
+
+Use `--` to separate doma's options from the command and its arguments.
+
+## Sequential (default)
+
+```bash
+doma run crystal -- shards build
+```
+
+doma prints a header before each command and its exit status when it finishes.
+
+```
+▶ /Users/me/Projects/doma
+…build output…
+✓ /Users/me/Projects/doma (exit 0)
+
+▶ /Users/me/Projects/sandbox
+…
+✗ /Users/me/Projects/sandbox (exit 1)
+
+1 ok · 1 failed
+  ✗ /Users/me/Projects/sandbox (exit 1)
+```
+
+When a run targets multiple directories, doma prints a summary to stderr and lists the failures again. With `--no-header`, the summary appears only if a command failed or the run was interrupted. `-q` suppresses it. With `--json`, each result includes its own exit code.
+
+## Retry what failed (`@failed`)
+
+Use `@failed` to retry a command in the directories that failed the previous run. A dry run leaves that list alone.
+
+```bash
+doma run crystal -- crystal spec      # 2 failed
+# …fix things…
+doma run @failed -- crystal spec      # only those 2; whatever still fails stays in @failed
+doma list -t @failed --paths          # or inspect them
+```
+
+Each run replaces the previous `@failed` list. This includes any directories that `--fail-fast` skipped.
+
+doma also checks Git state when you select by one of these built-in sets.
+
+- `@dirty` selects repositories with uncommitted changes.
+- `@ahead` and `@behind` compare a branch to its upstream as of the last fetch. Both require an upstream branch.
+- `@unreleased` selects repositories with commits since the nearest tag reachable from `HEAD`.
+
+Use these selectors with `-t` or `-x` in `list`, `run`, and `status`. For example, `doma run work -t @dirty -- git stash` runs only in repositories tagged `work` that have uncommitted changes.
+
+## Per-directory environment
+
+Each command runs in the selected directory and receives these environment variables.
+
+| Variable | Value |
+|---|---|
+| `DOMA_PATH` | the directory (also the child's cwd) |
+| `DOMA_NAME` | its basename |
+| `DOMA_ID` | its 7-char `short_id` |
+| `DOMA_TAGS` | its active tags, comma-separated |
+
+```bash
+doma run crystal -- sh -c 'tar czf "/tmp/backup/$DOMA_NAME.tgz" .'
+doma run 'work/*' -- sh -c 'echo "$DOMA_ID $DOMA_TAGS"'
+```
+
+## Parallel
+
+```bash
+doma run crystal --parallel -- shards build
+```
+
+`--jobs N` limits how many commands run at once. The default is the number of CPUs. doma reports each directory's exit status as it finishes and prints a summary at the end.
+
+## Machine-readable results (`--json`)
+
+Parallel commands can write to the terminal at the same time. Use `--json` to capture stdout, stderr, and the exit code separately for each directory.
+
+```bash
+doma run crystal --parallel --json -- shards build
+```
+
+```json
+[{"path":"/Users/me/Projects/doma","exit_code":0,"stdout":"…\n","stderr":"","dry_run":false},
+ {"path":"/Users/me/Projects/sandbox","exit_code":1,"stdout":"","stderr":"…\n","dry_run":false}]
+```
+
+Results are sorted by path, like `doma list -t TAG --paths`, even when commands finish out of order. To list the directories that failed, filter by `exit_code`.
+
+```bash
+doma run crystal --json -- shards build | jq -r '.[] | select(.exit_code != 0) | .path'
+```
+
+doma saves `@failed` before writing JSON, so a reader that exits early leaves the latest retry list intact. Large sweeps use a private temporary file once captured data exceeds a shared 1 MiB budget. Allow space in `TMPDIR` for the combined output. If writing a capture fails, doma reports exit code 126 for that directory and adds it to `@failed`. Check for side effects before retrying, since the command itself may have completed.
+
+Details:
+
+- The process exit code is unchanged: 0 if every directory succeeded, 1 if any failed.
+- A missing directory gets a result with `exit_code: 127` and a message in `stderr`.
+- `--fail-fast` truncates the array to the directories that actually ran.
+- stdin is closed for every command.
+
+## Preview the target set (`--dry-run`)
+
+```bash
+doma run 'work/*' --dry-run -- rm -rf node_modules
+```
+
+`--dry-run` prints the selected paths to stdout and a summary to stderr without running the command. Use it to check the matches before running a destructive command. Add `--json` for a preview such as `[{"path":…,"dry_run":true}]`.
+
+## Failure handling
+
+```bash
+doma run crystal --fail-fast -- crystal spec
+```
+
+`--fail-fast` halts the loop on the first non-zero exit (sequential only — parallel always runs every directory to completion). doma's exit code reflects the failure, and the tally counts the directories it never reached as `skipped`.
+
+### Interrupting a sweep
+
+Ctrl-C stops doma from starting more commands. If a running command handles Ctrl-C and keeps running, doma waits for it to finish. doma prints the summary and exits with status 130. It adds interrupted and skipped directories to `@failed` so you can resume with `doma run @failed -- <cmd>`. A second Ctrl-C exits immediately and still records `@failed`.
+
+## When to reach for `run` vs a manual loop
+
+Use `doma run` when the operation is a single shell command and per-directory logic is uniform.
+
+Use `doma list -t TAG --paths | while read` when you need per-directory inspection or want to feed paths into another tool. See [Pipelines](../pipelines/).
+
+---
+
+Title: Search & stats
+URL: https://doma.hahwul.com/usage/search-and-stats/
+Source: content/usage/search-and-stats.md
+
+## Search
+
+```bash
+doma list <query>
+```
+
+Case-insensitive substring match across the canonical path, the basename, and every active tag name:
+
+```bash
+doma list auth                # any path/tag containing "auth"
+doma list -t crystal auth     # crystal-tagged AND containing "auth"
+```
+
+A matching path or basename appears even if its tags have expired. Tag names match only while the tag is active by default.
+
+## Glob filtering on tags
+
+```bash
+doma list -t 'work/*'                            # every tag like work/proj-a, work/proj-b
+doma list -t 'work/**'                           # every tag under work/, any depth
+doma list -t 'work*' --pick --first --by recent  # most-recent matching dir on stdout
+```
+
+`*`, `**`, and `?` in a tag argument switch matching from exact-equal to glob:
+
+- `*` matches within one segment (doesn't cross `/`)
+- `**` matches across `/`
+- `?` matches a single non-`/` character
+
+Quote the pattern to keep your shell from expanding it first.
+
+## Listing tags
+
+```bash
+doma tags                     # every tag with a usage count
+doma tags --all               # …including name tags (see below)
+doma tags --names             # just the names (one per line, scriptable)
+doma tags --tree              # group by `/` prefix
+```
+
+`tags` and `tags --tree` hide a tag when it applies to exactly one directory and matches that directory's basename. For example, an `api` tag used only on `~/work/api` is hidden whether you added it by hand or used `--auto-tag`. The footer shows how many tags were hidden. Pass `--all` to show them. `--names`, `-0`, `--json`, and `doma stats` include these tags by default.
+
+`--tree` groups hierarchically:
+
+```
+work/    2
+  ├─ proj-a    1
+  └─ proj-b    1
+
+crystal    3
+home    1
+```
+
+## Stats
+
+```bash
+doma stats
+```
+
+- Total directories and total tags.
+- Top tags by usage count (`--top N`).
+- Most recently *added* paths (`--recent N`).
+- Most recently *used* paths via `cd` frecency (`--used N`).
+
+`--json` returns these statistics as JSON.
+
+---
+
+Title: Snapshots
+URL: https://doma.hahwul.com/usage/snapshots/
+Source: content/usage/snapshots.md
+
+doma stores its state in SQLite. To back up your directory list and tags, commit them to version control, or copy them to another machine, export a snapshot. Each snapshot contains one JSON or YAML document.
+
+## Export
+
+```bash
+doma export --json                     # to stdout
+doma export --yaml                     # YAML form
+doma export --json -o doma.json        # to a file (atomic write)
+doma export --portable -o doma.json    # for another machine (see below)
+```
+
+When `-o` writes a regular file, doma gives the snapshot owner-only permissions.
+
+The output:
+
+```json
+{
+  "version": 2,
+  "generated_at": 1733000000,
+  "entries": [
+    { "path": "/Users/me/Projects/doma", "basename": "doma", "tags": ["crystal", "cli"] }
+  ]
+}
+```
+
+### Portable snapshots
+
+A plain export records absolute paths. Use `--portable` to make paths under your home directory reusable on another machine and to include Git remote URLs.
+
+```json
+{ "path": "~/Projects/doma", "basename": "doma", "tags": ["crystal", "cli"],
+  "remote": "git@github.com:me/doma.git" }
+```
+
+- doma writes paths under your home directory as `~/…`. On import, `~` resolves to the importing user's home directory.
+- For a primary Git checkout, doma stores its `origin` URL in `remote` and strips embedded credentials. It omits `remote` for linked worktrees, submodules, subdirectories, and repositories with a relative origin path. After cloning the primary checkout, use `git worktree add` or `git submodule update` to recreate worktrees or submodules.
+
+Older doma versions that support the snapshot schema can import these files and ignore `remote`.
+
+## Import
+
+```bash
+doma import doma.json                  # merge with existing data
+doma import doma.json --replace        # wipe DB first, then import
+```
+
+The whole import runs in one transaction. With `--replace`, an invalid entry aborts the import and preserves the existing database.
+
+`--replace` requires `--yes` when stdin isn't a TTY:
+
+```bash
+doma import doma.json --replace --yes
+```
+
+Import registers entries even when their directories are missing. Run `doma list --check` to see those paths marked `[gone]`. A merge import warns about and skips entries with invalid tags or paths that are neither absolute nor home-relative.
+
+### Cloning what's missing
+
+```bash
+doma import doma.json --clone             # register, then git clone what isn't on disk
+doma import doma.json --clone --dry-run   # show what would be cloned
+```
+
+After import, doma clones entries that have a `remote` and a missing or empty destination. It clones them one at a time, with parent paths first. If a destination starts resolving to a different path during import, doma treats that clone as failed. For each failure, doma reports it, skips entries nested under that path, and continues with the others. The command exits with code 1 and keeps the imported entries registered.
+
+Without `--clone`, import tells you how many entries could have been cloned.
+
+`--clone` runs `git clone` on URLs taken from the file, so only use it with a snapshot you trust. (doma keeps git's command-running `ext::` transport disabled for these clones, but a URL can still point anywhere.)
+
+## Use cases
+
+### Backup before a risky operation
+
+```bash
+doma export --json -o ~/doma-backup-$(date +%F).json
+```
+
+### Version-control your tagging
+
+Commit a portable snapshot into a dotfiles repo. Re-apply on a fresh checkout:
+
+```bash
+doma export --portable -o ~/dotfiles/doma.json
+doma import ~/dotfiles/doma.json --replace --yes --clone
+```
+
+### Move to a new machine
+
+```bash
+doma export --portable -o doma.json       # old machine
+doma import doma.json --clone             # new machine: labels + repositories
+```
+
+### Diff two snapshots
+
+```bash
+diff <(doma export --json) doma-yesterday.json
+```
+
+## Schema versioning
+
+The `version` field identifies the snapshot schema. If a snapshot uses a newer schema, upgrade doma before importing it. Older schemas remain readable.
+
+---
+
+Title: Git status
+URL: https://doma.hahwul.com/usage/status/
+Source: content/usage/status.md
+
+```bash
+doma status [<tag>]
+```
+
+`status` reports the branch, commits ahead of or behind upstream, changed paths, stash entries, and last commit age for each matching Git repository.
+
+```
+$ doma status work
+/Users/me/work/api      ✔ clean  main  ↑2  2h ago
+/Users/me/work/web      ● 3 dirty  feat/x  ↓1 ↑4  ≡2 stashed  3d ago
+/Users/me/work/docs     ✗ not a git repo
+/Users/me/work/legacy   ✗ gone
+
+4 repos · 1 dirty · 1 ahead · 1 gone
+```
+
+With no tag, doma checks every registered directory. Pass a tag as a positional argument or with `-t` to narrow the list. Globs follow the same rules as `run` and `list`, as in `doma status 'work/*'`.
+
+## What each column means
+
+| Column | Meaning |
+|---|---|
+| `✔ clean` | git repo, nothing uncommitted |
+| `● N dirty` | N changed paths (modified + untracked + conflicts) |
+| `✗ not a git repo` | tracked, on disk, but no git working tree |
+| `✗ gone` | path no longer exists — run `doma prune --gone` |
+| branch | current branch, or `(detached)` for a detached HEAD |
+| `↓N ↑M` | N commits behind / M ahead of upstream (omitted when in sync or no upstream) |
+| `≡N stashed` | N stash entries (omitted when none; needs git 2.35+) |
+| `3d ago` | age of the last commit on `HEAD` |
+
+## Just the dirty ones
+
+```bash
+doma status work --dirty
+```
+
+`--dirty` shows only repositories with uncommitted changes.
+
+Use `@dirty` to pass the same filter to `run` or `list`.
+
+```bash
+doma run work -t @dirty -- git stash
+doma list -t @dirty --paths
+```
+
+The other git sets select the same way:
+
+```bash
+doma run @ahead -- git push            # ahead of its upstream (a branch with no upstream isn't a member)
+doma run work -t @behind -- git pull   # behind as of the last fetch (doma never fetches)
+doma status @unreleased                # commits since the latest tag — what's waiting on a release
+```
+
+`@unreleased` measures from the nearest tag reachable from `HEAD`; a repo that has never been tagged isn't in it.
+
+## Fresh ahead/behind
+
+`status` compares each branch against the local copy of its upstream ref. Fetch the matching repositories first if you need current ahead and behind counts.
+
+```bash
+doma run work --parallel --no-header -- git fetch -q && doma status work
+```
+
+## Speed
+
+doma checks repositories in parallel with `git status` and `git log -1`. It defaults to one worker per CPU. Set `--jobs N` to limit concurrency on slow disks or when checking many repositories.
+
+```bash
+doma status --jobs 4
+```
+
+`status` needs `git` on `PATH` and exits with an error if it cannot find it.
+Repository checks disable Git's file-system monitor. Git still reads repository configuration, so run checks in repositories you trust.
+
+## Scripting
+
+```bash
+doma status work --json | jq -r '.[] | select(.dirty > 0) | .path'
+```
+
+The JSON form carries the full breakdown per entry — `branch`, `upstream`, `ahead`, `behind`, `modified`, `staged`, `unstaged`, `untracked`, `conflicts`, `dirty`, `clean`, `stash`, `last_commit_at` (epoch seconds, `null` before the first commit), plus `exists`/`git` flags for non-repo and missing paths.
+
+---
+
+Title: Tagging directories
+URL: https://doma.hahwul.com/usage/tagging/
+Source: content/usage/tagging.md
+
+## Basics
+
+```bash
+doma add /path/to/dir -t TAG [-t TAG ...]
+```
+
+Path defaults to `.`:
+
+```bash
+cd ~/Projects/doma
+doma add -t crystal -t cli
+```
+
+To give several directories the same tag, pass their paths together.
+
+```bash
+doma add /a /b /c -t shared
+```
+
+If validation fails for one path, doma continues with the others, reports the failed path on stderr, and returns a nonzero exit code.
+
+## Tag rules
+
+A valid tag is `[A-Za-z0-9][A-Za-z0-9_.\-+:/]{0,63}` — starts with a letter or digit, 1–64 bytes, allows `_ . - + : /`. Whitespace and commas are rejected (commas are reserved as a CLI separator: `-t a,b,c` adds three tags).
+
+`doma tags --tree` groups tags with a shared slash-separated prefix. For example, `work/proj-a` and `work/proj-b` appear under `work/`.
+
+## Auto-derived tags
+
+```bash
+doma add . --auto-tag       # tag with the directory's basename
+doma add . --git-tag        # tag with the git remote host + repo (if any)
+doma add . --auto-tag --git-tag
+doma add . --project-tag    # tag by project type: shard.yml → crystal, Cargo.toml → rust, …
+```
+
+`--git-tag` reads `.git/config`'s `[remote "origin"]` and derives a host tag (`github`, `gitlab`, `bitbucket`, `codeberg`, or the raw hostname for self-hosted) and the repo name.
+
+doma cleans up auto-derived tags before adding them. For example, `.dotfiles` becomes `dotfiles`. If the result is invalid, doma skips that tag without a warning.
+
+Defaults are configurable in [config](../../reference/config/).
+
+## Registering a whole tree
+
+```bash
+doma add -r ~/Projects --project-tag -n    # preview
+doma add -r ~/Projects --project-tag       # every git repo under ~/Projects, tagged by type
+doma add -r ~/work -t work --git-tag       # flags apply to each repo found
+```
+
+`-r` registers the Git repositories at or below each supplied path. The search stops at each repository, so it skips submodules and other nested checkouts. It searches up to four levels deep and skips hidden directories, symlinks, and directories named `node_modules`, `vendor`, `target`, `dist`, or `build`.
+
+## Re-tagging
+
+`add` adds tags to the existing entry when the path is already registered.
+
+```bash
+doma add . -t alpha     # path now tagged: alpha
+doma add . -t beta      # path now tagged: alpha, beta
+```
+
+To remove:
+
+```bash
+doma rm /path -t alpha   # untag
+doma rm /path            # drop the path entirely (and all its tags)
+```
+
+## Renaming and merging
+
+```bash
+doma rename old-name new-name
+```
+
+If `new-name` already exists, doma merges the two tags in one transaction. Otherwise, it renames the tag.
+
+## Moving paths
+
+```bash
+doma move /old/path /new/path
+```
+
+Tags carry over. If `/new/path` is already registered, doma merges the two entries. Use `--allow-missing` to register a destination that does not exist yet.
+
+## Dry run
+
+```bash
+doma add . -t crystal --auto-tag --git-tag --dry-run
+```
+
+Resolves the tag set without writing.
+
+---
+
+Title: TTL & marks
+URL: https://doma.hahwul.com/usage/ttl-and-marks/
+Source: content/usage/ttl-and-marks.md
+
+Tags are permanent by default. Set a time to live (TTL) when you want a temporary bookmark for a review or debugging session.
+
+## Adding with a TTL
+
+```bash
+doma add . -t bookmark --ttl 7d
+doma add . -t bookmark --ttl 30m
+doma add . -t bookmark --ttl 2w
+```
+
+Write the duration as one number followed by a unit (`s`, `m`, `h`, `d`, or `w`).
+
+`--tmp` is shorthand for `--ttl 7d`:
+
+```bash
+doma add . -t bookmark --tmp
+```
+
+With `add`, the TTL applies to the tags you name with `-t`. If doma adds a tag automatically from the basename, project type, or Git remote, it stores that tag without an expiration and clears any previous TTL on it.
+
+## The `mark` shortcut
+
+The most common case is "tag the current directory for a week":
+
+```bash
+doma mark bookmark
+```
+
+This is shorthand for `doma add . -t bookmark --tmp`. Pass several tag names to apply them together.
+
+```bash
+doma mark spike skim review
+```
+
+To mark a path other than the current directory, use `-p`:
+
+```bash
+doma mark -p ~/Projects/sandbox spike
+```
+
+For a custom lifetime, pass `--ttl`:
+
+```bash
+doma mark spike --ttl 4h
+```
+
+## What "expired" means
+
+When a tag expires, doma hides that tag on the directory by default.
+
+- `doma list -t TAG` doesn't show it.
+- `doma list -t TAG --pick` (and the `doma cd TAG` shell wrapper that calls it) won't resolve via it.
+- The directory itself is unaffected — if it has other (non-expired) tags, it still appears under those.
+
+doma keeps expired tags until you prune them. List them with `--include-expired` or tag the directory again to set a new expiration.
+
+```bash
+doma list --include-expired
+```
+
+## Cleaning up
+
+To physically remove every expired tag row:
+
+```bash
+doma prune --expired
+```
+
+This removes expired tags from their directories and deletes tag names that are no longer used. The directories stay registered. Use `doma prune --gone` to remove entries for paths that no longer exist on disk.
+
+## Re-tag semantics
+
+Running `add` again sets a new expiration for the tag or clears the expiration if you omit the TTL.
+
+```bash
+doma add . -t bookmark --ttl 7d   # expires in 7 days
+doma add . -t bookmark --tmp      # expires in 7 days (refreshed)
+doma add . -t bookmark            # now permanent (expires_at cleared)
+```
+
+## When to use `mark` vs `add --ttl`
+
+| Use case | Command |
+|---|---|
+| "I'll come back to this for the week" | `doma mark <name>` |
+| "Bookmark these for a code review" | `cd` into each, `doma mark code-review` |
+| "Keep this for two days" | `doma add . -t reading --ttl 2d` |
+| "Track this project long-term" | `doma add . -t crystal` (no TTL) |
+
+`mark` defaults to the current directory and a seven-day TTL. Use `-p` for a different path, `--ttl` for a different duration, or `add` for permanent tags.
