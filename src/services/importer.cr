@@ -137,26 +137,7 @@ module Doma
             "SELECT 1 FROM directories WHERE path = ?", abs, as: Int32
           ).nil?
 
-          # Skip path validation: importing across machines is normal,
-          # and the snapshot may legitimately reference paths that don't
-          # exist on this host yet.
-          #
-          # `add_tx` applies a single `expires_at` to every tag in the
-          # call, so when the snapshot carries per-tag TTLs (v2+) we
-          # group tags by their expiry and dispatch one call per
-          # group. v1 snapshots have no `expirations` map → one call,
-          # all permanent, which matches the old behavior.
-          #
-          # An entry with an empty `tags` array is still a valid row —
-          # the user explicitly registered a path with no tags. Dispatch
-          # one zero-tag `add_tx` so the directory row gets created;
-          # without this the importer would silently increment the
-          # `imported` counter while leaving the database unchanged.
-          #
-          # Validate every tag before the first write: the per-TTL
-          # groups below each hit `add_tx`, so a bad tag in a later
-          # group would otherwise skip the entry after earlier groups
-          # (and the directory row) were already written.
+          # Validate the entire snapshot entry before writing any part of it.
           ttls = {} of String => Int64?
           entry.tags.each do |raw|
             ttl = entry.expirations.try(&.[raw]?)
@@ -178,13 +159,11 @@ module Doma
               ttls[name] = longer_ttl(ttls[name], live) if ttls.has_key?(name)
             end
           end
-          if ttls.empty?
-            db.add_tx(cnn, entry.path, [] of String, validate_path: false)
-          else
-            ttls.keys.group_by { |t| ttls[t] }.each do |ttl, tag_group|
-              db.add_tx(cnn, entry.path, tag_group, validate_path: false, expires_at: ttl)
-            end
-          end
+          # Register the path once, even for an untagged directory. A
+          # snapshot from another machine may point to an absent path.
+          now = Time.utc.to_unix
+          directory_id = db.upsert_directory_tx(cnn, abs, now)
+          db.attach_tags_tx(cnn, directory_id, ttls.keys, now) { |tag| ttls[tag] }
           existed ? (updated += 1) : (added += 1)
           if (remote = entry.remote.presence) && absent?(abs)
             clonable << {abs, remote}

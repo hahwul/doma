@@ -21,23 +21,27 @@ class Doma::Database
     directory_id
   end
 
-  # Same as `add`, but operates on an already-open transaction. Used by
-  # the importer so an entire import (clear + many inserts) commits
-  # atomically — a torn import never replaces existing rows with garbage.
+  # Same as `add`, but operates on an already-open transaction.
   def add_tx(cnn : DB::Connection, path : String, tags : Array(String),
              *, validate_path : Bool = true, expires_at : Int64? = nil) : Int64
     abs = validate_path ? Validator.path!(path) : Validator.canonicalize(path)
     clean_tags = Validator.tags!(tags)
-    basename = File.basename(abs)
     now = Time.utc.to_unix
+    directory_id = upsert_directory_tx(cnn, abs, now)
+    attach_tags_tx(cnn, directory_id, clean_tags, now) { expires_at }
+    directory_id
+  end
 
+  # The caller has canonicalized the path and validated every tag.
+  def upsert_directory_tx(cnn : DB::Connection, abs : String, now : Int64) : Int64
+    basename = File.basename(abs)
     # short_id is generated only on insert (the ON CONFLICT clause
     # leaves it untouched). That makes the value stable for the
     # lifetime of the directory — once you cd via `crystal:abc1234`,
     # that handle keeps working until the row is removed.
     #
     # Generate on the *transaction's* connection, not the pool: a bulk
-    # import runs many `add_tx` calls in one transaction, and only `cnn`
+    # import runs many upserts in one transaction, and only `cnn`
     # sees the short_ids inserted earlier in that same uncommitted
     # transaction (a pooled SELECT under WAL would not — see
     # `Migrations.generate_short_id`).
@@ -47,10 +51,7 @@ class Doma::Database
       "ON CONFLICT(path) DO UPDATE SET basename = excluded.basename",
       abs, basename, short_id, now
     )
-    directory_id = cnn.scalar("SELECT id FROM directories WHERE path = ?", abs).as(Int64)
-
-    attach_tags_tx(cnn, directory_id, clean_tags, now) { expires_at }
-    directory_id
+    cnn.scalar("SELECT id FROM directories WHERE path = ?", abs).as(Int64)
   end
 
   # Keep every batch in the caller's transaction. Re-tagging refreshes
