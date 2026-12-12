@@ -97,6 +97,8 @@ Results are sorted by path, like `doma list -t TAG --paths`, even when commands 
 doma run crystal --json -- shards build | jq -r '.[] | select(.exit_code != 0) | .path'
 ```
 
+doma saves `@failed` before writing JSON, so a reader that exits early leaves the latest retry list intact. Large sweeps use a private temporary file once captured data exceeds a shared 1 MiB budget. Allow space in `TMPDIR` for the combined output. If writing a capture fails, doma reports exit code 126 for that directory and adds it to `@failed`. Check for side effects before retrying, since the command itself may have completed.
+
 Details:
 
 - The process exit code is unchanged: 0 if every directory succeeded, 1 if any failed.

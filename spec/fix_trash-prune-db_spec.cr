@@ -98,8 +98,12 @@ describe "fix trash-prune-db" do
     with_temp_db do |db|
       with_dir do |dir|
         path = Doma::Validator.canonicalize(dir)
-        Doma::Trash.restore!(db, entry(path), merge: true).should be_false
-        Doma::Trash.restore!(db, entry(path), merge: true).should be_true
+        snapshot = entry(path)
+        Doma::Trash.add!(snapshot)
+        Doma::Trash.restore!(db, snapshot, merge: true).should be_false
+        snapshot = entry(path)
+        Doma::Trash.add!(snapshot)
+        Doma::Trash.restore!(db, snapshot, merge: true).should be_true
       end
     end
   end
@@ -190,6 +194,76 @@ describe "fix trash-prune-db" do
         r[:code].should eq(0)
         r[:out].should_not contain("merged")
       end
+    end
+  end
+end
+
+describe "Trash snapshot identity" do
+  it "purges only the confirmed number of identical snapshots" do
+    with_temp_db do |_|
+      shown = entry("/same")
+      changed = shown
+      changed.tags = ["new"]
+      Doma::Trash.add!([changed, shown, shown, shown])
+      Doma::Trash.empty!(only: [shown, shown]).should eq(2)
+      Doma::Trash.entries.should eq([shown, changed])
+    end
+  end
+
+  it "rejects a restore after a purge or a replacement with different tags" do
+    with_temp_db do |db|
+      selected = entry("/same")
+      Doma::Trash.add!(selected)
+      Doma::Trash.empty!
+      expect_raises(Doma::NotFoundError) { Doma::Trash.restore!(db, selected) }
+      replacement = selected
+      replacement.tags = ["new"]
+      Doma::Trash.add!(replacement)
+      expect_raises(Doma::NotFoundError) { Doma::Trash.restore!(db, selected, merge: true) }
+      db.directories.should be_empty
+      Doma::Trash.entries.should eq([replacement])
+    end
+  end
+
+  it "finishes an interrupted committed restore exactly once, even with duplicates" do
+    with_temp_db do |db|
+      snapshot = entry("/restored")
+      Doma::Trash.add!([snapshot, snapshot])
+      Doma::Trash.restore!(db, snapshot)
+      token = db.db.scalar("SELECT token FROM trash_commits").as(String)
+      pending = File.join(Doma::Config.home, "trash.pending")
+      journal = {previous: "old", token: token, restored: snapshot, count: 2}.to_json
+      # Recreate the states after SQLite commit and after JSONL replace.
+      Doma::Trash.add!(snapshot)
+      2.times do
+        File.write(pending, journal)
+        Doma::Trash.entries.should eq([snapshot])
+        File.exists?(pending).should be_false
+      end
+      db.directories.size.should eq(1)
+    end
+  end
+end
+
+describe "Trash recovery database selection" do
+  it "leaves the journal intact on a different database and preserves a committed append" do
+    with_temp_db do |db|
+      db.add("/lost", ["t"], validate_path: false)
+      Doma::Trash.remove!(db, db.directories)
+      token = db.db.scalar("SELECT token FROM trash_commits").as(String)
+      pending = File.join(Doma::Config.home, "trash.pending")
+      File.write(pending, {previous: "old", token: token, offset: 0, count: 0}.to_json)
+      other = File.join(Doma::Config.home, "other.db")
+      Doma::Database.open(other) { }
+      begin
+        ENV["DOMA_DB"] = other
+        expect_raises(Doma::ConfigError, /another database/) { Doma::Trash.entries }
+        File.exists?(pending).should be_true
+      ensure
+        ENV.delete("DOMA_DB")
+      end
+      Doma::Trash.entries.map(&.path).should eq(["/lost"])
+      File.exists?(pending).should be_false
     end
   end
 end

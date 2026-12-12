@@ -68,6 +68,8 @@ jobs:
           shards build --release --no-debug
       - name: Check listing performance and memory
         run: python3 bench/regression.py
+      - name: Check large captures, interrupted runs and trash recovery
+        run: python3 bench/recovery.py
       - name: Exercise concurrent reads, writes and prune
         run: python3 bench/stress.py --seconds 30
 

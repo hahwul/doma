@@ -80,14 +80,18 @@ class Doma::Database
       expected = candidates.to_h { |e| {e.id, {e.path, e.short_id}} }
       Sql.each_batch(expected.keys) do |batch|
         scope = "WHERE d.id IN (#{Sql.placeholders_for(batch.size)})"
+        # Preserve argv order across the SQL lookup. Bare trash restore
+        # must undo the last argument even when it has the lowest row id.
+        by_id = {} of Int64 => Entry
         each_tagged_entry(cnn, scope, batch, "ORDER BY d.id") do |entry|
           next unless expected[entry.id] == {entry.path, entry.short_id}
           next if missing_only && !missing_directory?(entry.path)
-          selected << entry
+          by_id[entry.id] = entry
         end
+        batch.each { |id| by_id[id]?.try { |entry| selected << entry } }
       end
       next if selected.empty?
-      yield selected
+      yield selected, cnn
       count = remove_ids_tx(cnn, selected.map(&.id))
       raise ConflictError.new("could not remove every selected directory") unless count == selected.size
     end

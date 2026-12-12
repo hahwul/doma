@@ -1,6 +1,7 @@
 require "file_utils"
 require "json"
 require "../db/database"
+require "./trash_journal"
 require "../utils/atomic_file"
 require "../utils/config"
 require "../utils/errors"
@@ -76,29 +77,23 @@ module Doma
       return candidates if candidates.empty?
       with_lock do
         recoverable_entries(prune: true) if prune
-        offset = nil
+        previous = Journal.current(db)
         begin
-          db.remove_selected!(candidates, missing_only: missing_only) do |selected|
+          removed = db.remove_selected!(candidates, missing_only: missing_only) do |selected, cnn|
             now = Time.utc.to_unix
-            append do |io, size|
-              offset = size
+            append do |io, size, separator|
+              Journal.new(previous, offset: size).prepare(cnn)
+              io << '\n' if separator
               selected.each { |info| io.puts snapshot(info, now).to_json }
             end
           end
         rescue ex
-          # Restore the entire suffix in one operation, including a
-          # partially written line. Earlier identical records survive.
-          if size = offset
-            File.open(file_path, "r+") do |io|
-              io.truncate(size)
-              io.fsync
-            end
-          end
+          recover!(db) if File.exists?(Journal.path)
           raise ex
         end
+        File.delete?(Journal.path)
+        removed
       end
-    rescue ex : File::Error
-      raise ConfigError.new("cannot update trash in #{Doma::Config.home}: #{ex.message}")
     end
 
     def add!(entry : Entry | Array(Entry), *, prune : Bool = true)
@@ -106,18 +101,18 @@ module Doma
       return if additions.empty?
       with_lock do
         recoverable_entries(prune: true) if prune
-        append { |io, _| additions.each { |addition| io.puts addition.to_json } }
+        append do |io, _, separator|
+          io << '\n' if separator
+          additions.each { |addition| io.puts addition.to_json }
+        end
       end
     end
 
     private def append(&)
       File.open(file_path, "a+", perm: 0o600) do |io|
         size = io.size
-        if size > 0
-          io.seek(-1, IO::Seek::End)
-          io << '\n' unless io.read_byte == 0x0a
-        end
-        yield io, size
+        separator = size > 0 && io.seek(-1, IO::Seek::End) { io.read_byte != 0x0a }
+        yield io, size, separator
         io.flush
         io.fsync
       end
@@ -170,6 +165,12 @@ module Doma
     # into the live row (like `move`'s collision path).
     def restore!(db : Doma::Database, entry : Entry, *, merge : Bool = false) : Bool
       with_lock do
+        remaining = read_all
+        index = remaining.rindex(entry)
+        unless index && entry.deleted_at >= Time.utc.to_unix - DEFAULT_RETENTION_SECONDS
+          raise NotFoundError.new("trash entry is no longer available: #{entry.path}")
+        end
+        journal = Journal.new(Journal.current(db), restored: entry, count: remaining.size)
         now = Time.utc.to_unix
         merged = false
         db.transaction do |cnn|
@@ -201,9 +202,12 @@ module Doma
           db.attach_tags_tx(cnn, directory_id, entry.tags, now, keep_existing: true) do |tag|
             entry.expirations[tag]?
           end
+          journal.prepare(cnn)
         end
 
-        remove_from_file!(entry)
+        remaining.delete_at(index)
+        rewrite!(remaining)
+        File.delete(Journal.path)
         merged
       end
     end
@@ -219,11 +223,12 @@ module Doma
 
         kept, pruned =
           if targets = only
-            remaining = targets.dup
+            # Count exact records so a later identical deletion survives.
+            remaining = targets.tally
             raw.partition do |e|
-              i = remaining.index(e)
-              remaining.delete_at(i) if i
-              i.nil?
+              count = remaining[e]? || 0
+              remaining[e] = count - 1 if count > 0
+              count == 0
             end
           elsif cutoff_age = older_seconds
             cutoff = Time.utc.to_unix - cutoff_age
@@ -251,15 +256,21 @@ module Doma
       lock_file = begin
         File.open(lock_path, "a", perm: 0o600)
       rescue ex : File::Error
-        return yield if read_only
+        return yield if read_only && !File.exists?(Journal.path)
         raise Doma::ConfigError.new("cannot use trash in #{Doma::Config.home}: #{ex.message}")
       end
       begin
         lock_file.flock_exclusive
+        if File.exists?(Journal.path)
+          raise ConfigError.new("pending trash operation needs its original database") unless File.file?(Config.db_path)
+          Database.open { |db| recover!(db) }
+        end
         yield
       ensure
         lock_file.close
       end
+    rescue ex : IO::Error
+      raise ConfigError.new("cannot update trash in #{Config.home}: #{ex.message}")
     end
 
     # ------------------------------------------------------------------

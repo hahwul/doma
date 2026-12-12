@@ -2,6 +2,7 @@ require "option_parser"
 require "json"
 require "colorize"
 require "../../db/database"
+require "../../services/run_capture"
 require "../../tui/text"
 require "../../utils/errors"
 require "../../utils/logger"
@@ -16,13 +17,13 @@ module Doma::CLI
   #   doma run <tag> -- <cmd> [args...]
   class RunCommand
     # One directory's outcome. Under `--json` the child's streams are
-    # captured into strings so every byte can be attributed to the
+    # captured separately so every byte can be attributed to the
     # directory that produced it; in streaming mode the child writes
     # straight through to the terminal and both fields stay empty.
     private record RunResult,
       exit_code : Int32,
-      stdout : String,
-      stderr : String
+      stdout : String | RunCapture,
+      stderr : String | RunCapture
 
     # Exit code of a directory the sweep never started because of Ctrl-C.
     # Internal only: never announced, never a JSON row.
@@ -31,7 +32,7 @@ module Doma::CLI
     @interrupted = false
     # Target paths that haven't passed yet — what becomes @failed. Kept on
     # the instance so even a forced second Ctrl-C can record it.
-    @not_passed = [] of String
+    @not_passed = Set(String).new
 
     def run(args : Array(String))
       # The runtime ignores SIGPIPE, and an ignored signal survives exec:
@@ -174,13 +175,13 @@ module Doma::CLI
       # tally, and leave the rest in @failed for `doma run @failed` to
       # resume — even when the child handles the signal itself and lives
       # on: a Ctrl-C always ends the sweep. A second one quits outright.
-      @not_passed = targets.map(&.path)
+      @not_passed = targets.to_set(&.path)
       # Not `Process.on_terminate`: that also catches TERM and HUP, which
       # should keep killing doma outright.
       # ameba:disable Lint/SignalTrap
       Signal::INT.trap do
         if @interrupted
-          Doma::LastRun.save(@not_passed)
+          Doma::LastRun.save(@not_passed.to_a)
           die_interrupted
         end
         @interrupted = true
@@ -217,7 +218,7 @@ module Doma::CLI
         requested_jobs = j || Doma::Parallel.default_jobs
         Doma::Parallel.each_completed(
           targets, requested_jobs,
-          ->(entry : Entry) { run_one(cmd, cmd_rest, entry, attach_stdin: false, capture: false).exit_code }
+          ->(entry : Entry) { run_one(cmd, cmd_rest, entry, attach_stdin: false).exit_code }
         ) do |entry, code|
           next if code == NOT_RUN
           announce(entry.path, code, color, no_header)
@@ -231,7 +232,7 @@ module Doma::CLI
             header = "▶ #{Doma::TUI::Text.sanitize(entry.path)}"
             STDERR.puts(color ? header.colorize(:cyan).bold.to_s : header)
           end
-          code = run_one(cmd, cmd_rest, entry, attach_stdin: true, capture: false).exit_code
+          code = run_one(cmd, cmd_rest, entry, attach_stdin: true).exit_code
           # Ctrl-C landed between the header and the spawn: it never ran.
           break if code == NOT_RUN
           announce(entry.path, code, color, no_header)
@@ -246,7 +247,7 @@ module Doma::CLI
 
       # What `--fail-fast` or Ctrl-C never reached hasn't passed either, so
       # a retry of @failed covers it too.
-      Doma::LastRun.save(@not_passed)
+      Doma::LastRun.save(@not_passed.to_a)
       # --no-header keeps it only when something failed or was cut short;
       # -q drops it.
       if targets.size > 1 && !Doma::Logger.quiet? && (!no_header || !failed.empty? || @interrupted)
@@ -335,6 +336,7 @@ module Doma::CLI
     # one terminal, and under `--parallel` there is no way left to tell
     # whose line is whose.
     private def run_json(targets : Array(Entry), cmd : String, cmd_rest : Array(String), parallel : Bool, jobs : Int32?, stop_on_fail : Bool) : Int32
+      spool = RunSpool.new
       results = if parallel
                   # `map`, not `each_completed`: it slots each result back
                   # at the item's original index, so out-of-order
@@ -343,7 +345,7 @@ module Doma::CLI
                   # serialized once the whole sweep is in.
                   j = jobs || Doma::Parallel.default_jobs
                   Doma::Parallel.map(targets, j) do |entry|
-                    run_one(cmd, cmd_rest, entry, attach_stdin: false, capture: true).tap do |r|
+                    run_one(cmd, cmd_rest, entry, attach_stdin: false, spool: spool).tap do |r|
                       # Pruned the moment it passes, so a forced second
                       # Ctrl-C mid-sweep doesn't record it in @failed.
                       @not_passed.delete(entry.path) if r.exit_code == 0
@@ -357,7 +359,7 @@ module Doma::CLI
                     # is consumed by a machine, so letting a child inherit
                     # the terminal would let it block on input nobody is
                     # watching for.
-                    result = run_one(cmd, cmd_rest, entry, attach_stdin: false, capture: true)
+                    result = run_one(cmd, cmd_rest, entry, attach_stdin: false, spool: spool)
                     break if result.exit_code == NOT_RUN
                     collected << result
                     @not_passed.delete(entry.path) if result.exit_code == 0
@@ -365,6 +367,9 @@ module Doma::CLI
                   end
                   collected
                 end
+
+      # A closed consumer can terminate us on the very first write.
+      Doma::LastRun.save(@not_passed.to_a)
 
       # `--fail-fast` truncates `results` to a prefix of `targets`, so
       # zipping by index stays correct — the array just ends early, and
@@ -379,18 +384,17 @@ module Doma::CLI
         end
       end
       puts
-      Doma::LastRun.save(@not_passed)
       results.count { |r| r.exit_code != 0 }
+    ensure
+      spool.try &.close
     end
 
     # Runs a single instance, translating spawn/exec failures (missing
     # binary, unreadable chdir, etc.) into a sentinel exit code so the
     # parallel reaper never blocks waiting for a fiber that crashed.
     #
-    # `capture` swaps the child's stdout/stderr from the terminal to
-    # in-memory buffers; the caller picks based on whether it's about to
-    # render JSON or stream.
-    private def run_one(cmd : String, args : Array(String), entry : Entry, *, attach_stdin : Bool, capture : Bool) : RunResult
+    # A spool is supplied only for JSON sweeps.
+    private def run_one(cmd : String, args : Array(String), entry : Entry, *, attach_stdin : Bool, spool : RunSpool? = nil) : RunResult
       path = entry.path
       return RunResult.new(NOT_RUN, "", "") if @interrupted
       # A missing `chdir:` target and a missing *command* both surface as
@@ -400,12 +404,12 @@ module Doma::CLI
       # binary that plainly exists. Check the directory first and say what
       # actually went wrong, pointing at the cleanup command for dead paths.
       unless Dir.exists?(path)
-        return fail_result(path, "directory no longer exists (run `doma prune --gone` to drop dead paths)", 127, capture)
+        return fail_result(path, "directory no longer exists (run `doma prune --gone` to drop dead paths)", 127, !spool.nil?)
       end
       # Same confusion for a dir that exists but can't be entered: the
       # chdir's EACCES would read as the command lacking permission.
       unless File::Info.executable?(path)
-        return fail_result(path, "cannot enter directory: permission denied", 126, capture)
+        return fail_result(path, "cannot enter directory: permission denied", 126, !spool.nil?)
       end
       input = attach_stdin ? STDIN : Process::Redirect::Close
       # Lets the child see which entry it runs for without `{path}`
@@ -416,29 +420,26 @@ module Doma::CLI
         "DOMA_ID"   => entry.short_id,
         "DOMA_TAGS" => entry.tags.join(","),
       }
-      unless capture
+      unless spool
         status = Process.run(cmd, args: args, chdir: path, env: env, output: STDOUT, error: STDERR, input: input)
         return RunResult.new(exit_code_of(status), "", "")
       end
-      # Fresh buffers per call: under --parallel this method runs on N
-      # fibers at once, and a shared sink would splice two children's
-      # bytes into one directory's record.
-      # Named `out_io`/`err_io` because a bare `out` is a Crystal keyword
-      # (the C-binding out-parameter form) and can't be used as an
-      # argument value.
-      out_io = IO::Memory.new
-      err_io = IO::Memory.new
+      out_io = RunCapture.new(spool)
+      err_io = RunCapture.new(spool)
       status = Process.run(cmd, args: args, chdir: path, env: env, output: out_io, error: err_io, input: input)
-      # Scrubbed: a child's non-UTF-8 bytes would make the JSON invalid.
-      RunResult.new(exit_code_of(status), out_io.to_s.scrub, err_io.to_s.scrub)
+      begin
+        RunResult.new(exit_code_of(status), out_io.finish, err_io.finish)
+      rescue ex : IO::Error
+        fail_result(path, "cannot capture output: #{ex.message}", 126, true)
+      end
     rescue ex : File::NotFoundError
-      fail_result(entry.path, ex.message || "command not found", 127, capture)
+      fail_result(entry.path, ex.message || "command not found", 127, !spool.nil?)
     rescue ex
       # Catch-all, not just the expected spawn failures: under
       # --parallel an unrescued exception kills the worker fiber and the
       # reaper's `results.receive` then blocks forever. A weird failure
       # must degrade to a failed directory, never a hang.
-      fail_result(entry.path, ex.message || ex.class.name, 126, capture)
+      fail_result(entry.path, ex.message || ex.class.name, 126, !spool.nil?)
     end
 
     # `Process::Status#exit_code` raises for a signal-killed child; report

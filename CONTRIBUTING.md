@@ -23,9 +23,12 @@ The Linux regression job uses a release binary and disposable databases. Run it 
 ```sh
 shards build --release --no-debug
 python3 bench/regression.py
+python3 bench/recovery.py
 python3 bench/stress.py --seconds 30
 ```
 
 The benchmark measures five runs per command after warm-up on 100,000 directories with three tags each. It checks that path-only listings take less than 65% of the JSON listing time and that peak child RSS stays under 64 MiB. Compare results on the same machine before changing either limit.
+
+The recovery test captures 64 MiB with two parallel jobs and checks peak RSS, broken pipes, a file size limit, and a forced exit between the trash append and the SQLite commit. It also compares purge times at 8,000 and 32,000 records.
 
 The stress test pauses a prune while another process moves a registration, then runs two writers alongside listing and export readers. Increase `--seconds` for a longer run. The synchronization check uses Linux `/proc`.

@@ -55,17 +55,18 @@ module Doma::CLI
         known = tags.empty? ? [] of String : db.tag_names
         cleaned_tags = tags.uniq.map { |t| known.includes?(t) ? t : Doma::Validator.tag!(t) }
 
+        batch = trash_batch(db, positional) if cleaned_tags.empty? && !hard
         positional.each do |raw|
           # Accept the same `list`-printed short_id that `cd` does. Only
           # falls back when the token isn't shaped like a path (no `/`,
           # no `.`, no `~`) so a relative dir named `abc123` keeps its
           # path interpretation.
-          path = resolve_target(db, raw)
-
-          abs = db.row_path(path)
+          path = batch ? raw : resolve_target(db, raw)
+          abs = batch ? raw : db.row_path(path)
           if cleaned_tags.empty?
-            candidate = db.find_entry(abs)
-            removed = if candidate
+            removed = if batch
+                        batch[abs]?
+                      elsif candidate = db.find_entry(abs)
                         if hard
                           db.remove_selected!([candidate], missing_only: false) { }.first?
                         else
@@ -126,6 +127,18 @@ module Doma::CLI
       # (exit 2), same as `add`.
       exit 2 if failures > 0
       exit 3 if missing > 0
+    end
+
+    # Amortize the journal and fsyncs over an explicit list of stored
+    # paths. Fall back before writing for aliases, duplicate paths, misses
+    # and short IDs whose resolution can depend on an earlier deletion.
+    private def trash_batch(db : Database, paths : Array(String))
+      return if paths.size < 2 || paths.uniq.size != paths.size
+      candidates = paths.map do |path|
+        return unless path.starts_with?('/')
+        db.find_entry(path) || return
+      end
+      Trash.remove!(db, candidates).to_h { |entry| {entry.path, entry} }
     end
 
     private def resolve_target(db : Doma::Database, raw : String) : String
