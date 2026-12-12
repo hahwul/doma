@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.6.1
+
+This patch release improves recovery after interrupted commands and reduces memory use when working with large directory collections.
+
+### Reliability
+
+- `run --json` saves `@failed` before writing results, so a reader that closes the pipe early leaves the correct retry list. Large captures spill to a private temporary file and keep their original directory order (#106).
+- Interrupted deletions and restores recover on the next trash operation. `prune --gone` rechecks directories before removing them, and `trash restore` rejects entries purged by another process (#105, #106).
+- `import --replace` rolls back invalid snapshots. Previews avoid changes to the database, clones skip occupied destinations, and exports refuse to overwrite the active database (#74, #85, #88, #91, #96, #103).
+- Concurrent configuration edits and tag renames preserve other writers’ changes. Git status counts untracked files, and shell integration handles paths containing newlines (#75, #87, #98, #100, #102).
+
+### Performance
+
+- Path listings skip unnecessary tag reads, JSON listings stream results, and large SQLite operations stay within parameter limits (#104, #105).
+- Bulk deletions of registered absolute paths share a transaction. Purging large trash files and importing tags with distinct expiration times take fewer passes (#106).
+
+### Operational notes
+
+Allow space in `TMPDIR` for large `run --json` output. If capture fails, check the command’s side effects before retrying. If you share one home across databases, use the original `DOMA_HOME` and `DOMA_DB` to finish an interrupted trash operation.
+
 ## v0.6.0
 
 The workbench gets a bigger vocabulary and a way to travel: more sets computed from git state, a snapshot that can rebuild a workspace on another machine, and one finder instead of two.
