@@ -78,6 +78,15 @@ describe "list/tui fixes" do
       end
     end
 
+    it "validates filters before emitting a partial JSON array" do
+      pending! "binary not built" unless File.exists?(FIX_LT_BIN)
+      with_lt_home do |home|
+        r = lt_run(["list", "--json", "-x", "*" * (Doma::TagGlob::MAX_PATTERN_LEN + 1)], home)
+        r[:status].exit_code.should eq(2)
+        r[:out].should be_empty
+      end
+    end
+
     it "combines normalized search, strict globs, exclusions, recency and expiry" do
       pending! "binary not built" unless File.exists?(FIX_LT_BIN)
       with_lt_home do |home|

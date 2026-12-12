@@ -60,6 +60,10 @@ module Doma
         excludes.none? { |p| tags.any? { |t| match?(p, t) } }
     end
 
+    def validate!(pattern : String) : Nil
+      to_regex(pattern) if pattern?(pattern)
+    end
+
     # Memoized compile — see `compile_regex` for the translation. The
     # glob → regex mapping is pure, so caching by pattern string is safe.
     private def to_regex(pattern : String) : Regex

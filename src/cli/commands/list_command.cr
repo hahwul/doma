@@ -28,7 +28,16 @@ module Doma::CLI
     # `setup completion` completes exactly what the parser accepts.
     BY_CHOICES = %w[path recent used recency tag]
 
-    private alias JsonRow = Hash(String, String | Bool | Int64 | Array(String) | Hash(String, Int64))
+    private record Filter, includes : Array(String), excludes : Array(String), query : String? do
+      def matches?(entry : Doma::Entry) : Bool
+        term = query
+        (!term || entry.matches_query?(term)) && Doma::TagGlob.satisfy?(entry.tags, includes, excludes)
+      end
+
+      def literal_path_filter? : Bool
+        query.nil? && excludes.empty? && (includes.empty? || (includes.size == 1 && !Doma::TagGlob.pattern?(includes.first)))
+      end
+    end
 
     def run(args : Array(String))
       tags = [] of String
@@ -138,61 +147,82 @@ module Doma::CLI
         by = sort.as?(Doma::Database::SortBy) || (pick_mode ? Doma::Database::SortBy::Recent : Doma::Database::SortBy::Path)
         tag_in, set_in = SweepArgs.split_sets(tags)
         tag_ex, set_ex = SweepArgs.split_sets(excludes)
-        entries = SweepArgs.apply_sets(collect(db, tag_in, tag_ex, query, by, include_expired), set_in, set_ex)
+        # Validate every glob before writing a streaming JSON prefix.
+        (tag_in + tag_ex).each { |pattern| Doma::TagGlob.validate!(pattern) }
+        filter = Filter.new(tag_in, tag_ex, query.try(&.unicode_normalize(:nfc).downcase))
+        dynamic = !set_in.empty? || !set_ex.empty?
+        if paths_only && !group_by_tag && !dynamic && filter.literal_path_filter?
+          written = false
+          sep = null_sep ? '\0' : '\n'
+          db.each_path(tag_in.first?, by, include_expired) do |path|
+            STDOUT << path << sep
+            written = true
+          end
+          # A miss still needs the usual hints, including expired matches.
+          return if written
+        end
+
+        now = Time.utc.to_unix
+        if json_mode && !group_by_tag && !dynamic
+          JSON.build(STDOUT) do |json|
+            json.array do
+              db.each_listing(tag_in.first?, by) do |row|
+                entry = include_expired ? row : row.active_at(now)
+                write_row(json, entry, check_existence) if filter.matches?(entry)
+              end
+            end
+          end
+          puts
+          return
+        end
+
+        # Derive the footer and visible tags from the same SQL rows. With
+        # @sets, count only surviving paths without running Git again.
+        entries = [] of Doma::Entry
+        count_hidden = !include_expired && !json_mode && !pick_mode && !Doma::Logger.quiet?
+        hidden_by_id = {} of Int64 => Int32
+        hidden = 0_i64
+        db.each_listing(tag_in.first?, by) do |row|
+          entry = include_expired ? row : row.active_at(now)
+          if count_hidden && (expired = row.tags.size - entry.tags.size) > 0
+            if dynamic
+              hidden_by_id[row.id] = expired
+            elsif filter.matches?(row)
+              hidden += expired
+            end
+          end
+          entries << entry if filter.matches?(entry)
+        end
+        entries = SweepArgs.apply_sets(entries, set_in, set_ex)
+        hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
 
         if pick_mode
           run_pick(db, entries, pick_query, pick_override, tags, excludes, query)
-          return
-        end
-
-        if paths_only && !entries.empty?
+        elsif json_mode
+          emit_json(entries, group_by_tag, check_existence)
+        elsif entries.empty?
+          report_empty(db, tags, excludes, query, hidden)
+        elsif paths_only
           emit_paths(entries, group_by_tag, null_sep)
-          return
+        else
+          emit_text(entries, group_by_tag, check_existence, hidden)
         end
-
-        ttl_by_id = db.tag_expirations_bulk(entries.map(&.id), include_past: include_expired)
-        if json_mode
-          emit_json(entries, ttl_by_id, group_by_tag, check_existence)
-          return
-        end
-
-        # Expired tags `--include-expired` would reveal for *this* filter.
-        # That flag can widen the result (`-t old` with `old` expired), so
-        # recollect with it on. With @sets, count only the listed entries
-        # instead of re-probing git for the wider pool.
-        hidden_ttl = if include_expired || Doma::Logger.quiet?
-                       0_i64
-                     elsif !set_in.empty? || !set_ex.empty?
-                       db.expired_tag_count(entries.map(&.id))
-                     elsif tag_in.empty? && tag_ex.empty? && query.nil?
-                       db.expired_tag_count
-                     elsif db.expired_tags?
-                       pool = collect(db, tag_in, tag_ex, query, by, true)
-                       db.expired_tag_count(pool.map(&.id))
-                     else
-                       0_i64
-                     end
-
-        if entries.empty?
-          report_empty(db, tags, excludes, query, hidden_ttl)
-          return
-        end
-
-        emit_text(entries, ttl_by_id, group_by_tag, check_existence, hidden_ttl)
       end
     end
 
-    # Emit entries as JSON — a flat array, or an object keyed by tag name
-    # when grouping. Matches the export/import row schema via `json_row`.
-    private def emit_json(entries : Array(Doma::Entry), ttl_by_id : Hash(Int64, Hash(String, Int64)), group_by_tag : Bool, check_existence : Bool)
-      if group_by_tag
-        # Object keyed by tag name; untagged entries land under "".
-        grouped = group_entries_by_tag(entries).to_h { |(tag_key, group)| {tag_key, group.map { |e| json_row(e, ttl_by_id, check_existence) }} }
-        puts grouped.to_json
-      else
-        payload = entries.map { |e| json_row(e, ttl_by_id, check_existence) }
-        puts payload.to_json
+    private def emit_json(entries : Array(Doma::Entry), group_by_tag : Bool, check_existence : Bool)
+      JSON.build(STDOUT) do |json|
+        if group_by_tag
+          json.object do
+            group_entries_by_tag(entries).each do |key, group|
+              json.field(key) { json.array { group.each { |e| write_row(json, e, check_existence) } } }
+            end
+          end
+        else
+          json.array { entries.each { |e| write_row(json, e, check_existence) } }
+        end
       end
+      puts
     end
 
     # Nothing matched: explain why (the empty_message), then layer on the
@@ -241,17 +271,17 @@ module Doma::CLI
     # (optionally grouped under tag headers), then the two footers that
     # surface what the default view hides — TTL-expired tags and missing
     # paths — alongside the flag that would reveal each.
-    private def emit_text(entries : Array(Doma::Entry), ttl_by_id : Hash(Int64, Hash(String, Int64)), group_by_tag : Bool, check_existence : Bool, hidden : Int64)
+    private def emit_text(entries : Array(Doma::Entry), group_by_tag : Bool, check_existence : Bool, hidden : Int64)
       color = Doma::Logger.color_enabled?
       if group_by_tag
         group_entries_by_tag(entries).each do |(tag_key, group)|
           header = tag_key.empty? ? "(no tags)" : "##{tag_key}"
           header = header.colorize(:yellow).bold.to_s if color
           puts header
-          group.each { |e| puts "  #{render_row(e, ttl_by_id, check_existence, color)}" }
+          group.each { |e| puts "  #{render_row(e, check_existence, color)}" }
         end
       else
-        entries.each { |e| puts render_row(e, ttl_by_id, check_existence, color) }
+        entries.each { |e| puts render_row(e, check_existence, color) }
       end
 
       print_ttl_footer(hidden)
@@ -393,9 +423,7 @@ module Doma::CLI
         # `doma add` would only print "no change".
         if entry = db.find_entry(db.row_path(candidate))
           # find_entry includes expired tags; --pick would never match those.
-          now = Time.utc.to_unix
-          expired = db.tag_expirations(entry.id, include_past: true).select { |_, at| at <= now }
-          active = entry.tags.reject { |t| expired.has_key?(t) }
+          active = entry.active_at(Time.utc.to_unix).tags
           via = active.empty? ? "it has no tags (doma add #{candidate} -t TAG)" : "pick it by tag: #{active.map { |t| "##{t}" }.join(' ')}"
           return "#{entry.path} is already registered; #{via}"
         end
@@ -410,19 +438,6 @@ module Doma::CLI
         input.starts_with?("./") ||
         input.starts_with?("../") ||
         input == "."
-    end
-
-    # Use the first tag to narrow the SQL read before substring matching.
-    # SQLite GLOB crosses slashes, so apply strict glob rules to the same
-    # rows, along with any additional includes and excludes.
-    private def collect(db : Doma::Database, tags : Array(String), excludes : Array(String), query : String?, sort : Doma::Database::SortBy, include_expired : Bool) : Array(Doma::Entry)
-      base = if query
-               db.search(query, tag: tags.first?, sort: sort, include_expired: include_expired)
-             else
-               db.directories(tags.first?, sort: sort, include_expired: include_expired)
-             end
-      return base if tags.empty? && excludes.empty?
-      base.select! { |e| Doma::TagGlob.satisfy?(e.tags, tags, excludes) }
     end
 
     private def empty_message(tags : Array(String), query : String?, excludes : Array(String)) : String
@@ -459,12 +474,12 @@ module Doma::CLI
     # Shared row formatter for the default (non-paths, non-json) output.
     # Extracted so the grouped renderer can prefix each line with two
     # spaces of indent without duplicating the column logic.
-    private def render_row(e : Doma::Entry, ttl_by_id : Hash(Int64, Hash(String, Int64)), check_existence : Bool, color : Bool) : String
+    private def render_row(e : Doma::Entry, check_existence : Bool, color : Bool) : String
       short_str = color ? e.short_id.colorize(:dark_gray).to_s : e.short_id
       # Sanitize before colorizing. `--paths` / `--json` keep the raw path.
       shown = Doma::TUI::Text.sanitize(e.path)
       path_str = color ? shown.colorize(:cyan).to_s : shown
-      ttl_map = ttl_by_id[e.id]?
+      ttl_map = e.expirations
       tags_str = e.tags.map { |t| Doma::TagRenderer.render(t, ttl_map.try(&.[t]?), color) }.join(' ')
       marker = ""
       if check_existence && gone?(e.path)
@@ -473,28 +488,17 @@ module Doma::CLI
       "#{short_str}  #{path_str}\t#{tags_str}#{marker}"
     end
 
-    # Build one JSON row for an entry, matching the export/import schema.
-    # Used by both the flat and grouped JSON render paths.
-    private def json_row(e : Doma::Entry, ttl_by_id : Hash(Int64, Hash(String, Int64)), check_existence : Bool) : JsonRow
-      # `created_at` / `last_used_at` are epoch seconds, matching
-      # `info --json`. They're here so a consumer can apply its own
-      # recency window ("touched in the last 7 days") instead of being
-      # limited to the relative ordering `--by recent` provides.
-      # `last_used_at == 0` means never used — same sentinel `info`
-      # renders as "never".
-      row = JsonRow{
-        "short_id"     => e.short_id,
-        "path"         => e.path,
-        "basename"     => e.basename,
-        "tags"         => e.tags,
-        "created_at"   => e.created_at,
-        "last_used_at" => e.last_used_at,
-      }
-      if ttl_map = ttl_by_id[e.id]?
-        row["expirations"] = ttl_map
+    private def write_row(json : JSON::Builder, entry : Doma::Entry, check_existence : Bool)
+      json.object do
+        json.field "short_id", entry.short_id
+        json.field "path", entry.path
+        json.field "basename", entry.basename
+        json.field "tags", entry.tags
+        json.field "created_at", entry.created_at
+        json.field "last_used_at", entry.last_used_at
+        json.field "expirations", entry.expirations if entry.expirations
+        json.field "exists", !gone?(entry.path) if check_existence
       end
-      row["exists"] = !gone?(e.path) if check_existence
-      row
     end
   end
 end

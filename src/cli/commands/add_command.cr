@@ -234,7 +234,7 @@ module Doma::CLI
       prev = db.find_entry(abs)
       return {nil, false} unless prev
       prev_tags = prev.tags.to_set
-      prev_exp = db.tag_expirations(prev.id, include_past: true)
+      prev_exp = prev.expirations || {} of String => Int64
       unchanged = user_tags.all? { |t| prev_tags.includes?(t) && prev_exp[t]? == expires_at } &&
                   derived.all? { |t| prev_tags.includes?(t) && !prev_exp.has_key?(t) }
       {prev, unchanged}

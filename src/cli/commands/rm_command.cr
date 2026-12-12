@@ -64,32 +64,20 @@ module Doma::CLI
 
           abs = db.row_path(path)
           if cleaned_tags.empty?
-            # Snapshot first so a soft-delete can restore the row
-            # exactly. `--hard` skips the snapshot; bulk cleanup paths
-            # (`doma prune --gone | --expired`) skip it on their own.
-            # Write the trash entry *before* the delete: if the trash
-            # write fails the row must survive, otherwise a soft `rm`
-            # silently becomes a hard one.
-            entry = hard ? nil : Doma::Trash.snapshot(db, abs)
-            if entry
-              Doma::Trash.add!(entry, prune: prune_trash)
-              prune_trash = false
-            end
-            removed = begin
-              db.remove_path(path)
-            rescue ex
-              entry.try { |e| Doma::Trash.discard!(e) }
-              raise ex
-            end
-            # Lost a race with another `rm`: drop our now-orphan entry.
-            entry.try { |e| Doma::Trash.discard!(e) } unless removed
+            candidate = db.find_entry(abs)
+            removed = if candidate
+                        if hard
+                          db.remove_selected!([candidate], missing_only: false) { }.first?
+                        else
+                          Doma::Trash.remove!(db, [candidate], prune: prune_trash).first?
+                        end
+                      end
             if removed
               if hard
                 Doma::Logger.success "removed #{abs} (permanent)"
-              elsif entry
-                Doma::Logger.success "trashed #{abs} (recover with `doma trash restore #{entry.short_id[0..6]}`)"
               else
-                Doma::Logger.success "removed #{abs}"
+                prune_trash = false
+                Doma::Logger.success "trashed #{abs} (recover with `doma trash restore #{removed.short_id[0..6]}`)"
               end
             else
               # Same shape as `info <path>` for an unregistered path:

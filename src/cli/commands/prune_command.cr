@@ -69,56 +69,28 @@ module Doma::CLI
 
     private def run_gone(hard : Bool)
       Doma::Database.open do |db|
-        # List first so the user sees what was removed; reporting the
-        # count alone leaves them guessing whether anything important
-        # got swept up.
         dead = db.dead_paths
-        if dead.empty?
+        removed = if hard
+                    db.remove_selected!(dead, missing_only: true) { }
+                  else
+                    Doma::Trash.remove!(db, dead, missing_only: true)
+                  end
+        if removed.empty?
           Doma::Logger.info "no missing paths to prune"
           return
         end
 
-        dead.each { |e| Doma::Logger.info "  #{e.path}" }
-
+        removed.each { |e| Doma::Logger.info "  #{e.path}" }
         if hard
-          removed = db.remove_ids!(dead.map(&.id))
-          Doma::Logger.success "pruned #{removed} missing path(s) (permanent)"
+          Doma::Logger.success "pruned #{removed.size} missing path(s) (permanent)"
           return
         end
-
-        # Default path: route the dead entries through the same trash
-        # store `rm` writes to. A briefly-unmounted external disk or
-        # NAS made `prune --gone` data-destructive in the previous
-        # implementation — one mistaken sweep and every tag was gone
-        # for good. With trash on by default the same sweep is fully
-        # reversible for 7 days; --hard preserves the old behavior
-        # for users who actually want it.
-        #
-        # Snapshot and delete the *same* set: pair each snapshot with the
-        # row id it came from and delete exactly those ids, so a path that
-        # reappears mid-sweep can't leave a phantom trash entry for a row
-        # that's still live.
-        pending = dead.compact_map do |e|
-          snap = Doma::Trash.snapshot(db, e.path)
-          snap ? {e.id, snap} : nil
-        end
-        # Trash first (see `rm`): a failed trash write must not lose rows.
-        Doma::Trash.add!(pending.map(&.[1]))
-        removed = begin
-          db.remove_ids!(pending.map { |(id, _)| id })
-        rescue ex
-          pending.each { |(_, snap)| Doma::Trash.discard!(snap) }
-          raise ex
-        end
-        # `trash restore` takes one id, so only print a pasteable
-        # command when there is exactly one.
-        hint =
-          if pending.size == 1
-            "restore with `doma trash restore #{pending.first[1].display_id}`"
-          else
-            "restore each with `doma trash restore <id>`; ids in `doma trash list`"
-          end
-        Doma::Logger.success "trashed #{removed} missing path(s) (#{hint})"
+        hint = if removed.size == 1
+                 "restore with `doma trash restore #{removed.first.short_id[0..6]}`"
+               else
+                 "restore each with `doma trash restore <id>`; ids in `doma trash list`"
+               end
+        Doma::Logger.success "trashed #{removed.size} missing path(s) (#{hint})"
       end
     end
 
