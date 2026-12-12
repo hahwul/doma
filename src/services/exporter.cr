@@ -63,26 +63,30 @@ module Doma
     # paths under the home directory are written `~/…` (which import has
     # always accepted) and git repos carry their `origin` URL.
     def build(db : Doma::Database, portable : Bool = false) : Snapshot
-      entries = db.directories
-      home = portable ? Doma::Validator.canonicalize("~") : nil
-      # One round trip for every directory's TTLs instead of a
-      # per-entry `tag_expirations` query — the same N+1 → bulk fix the
-      # list render loop already uses. A directory with no live TTL maps
-      # to nil, keeping permanent-only snapshots byte-identical to before.
-      #
-      # `include_past: true` because `directories` already dropped expired
-      # tags; re-filtering here on a fresh clock would strip the TTL from a
-      # tag that lapsed between the two queries and export it as permanent.
-      # The per-entry `select` drops TTLs of tags `directories` filtered out.
-      ttl_by_id = db.tag_expirations_bulk(entries.map(&.id), include_past: true)
-      snapshot_entries = entries.map do |e|
-        ttls = ttl_by_id[e.id]?.try(&.select { |name, _| e.tags.includes?(name) })
-        ttls = ttls.try { |t| t.empty? ? nil : t }
-        next Snapshot::Entry.new(e.path, e.tags, e.basename, ttls) unless home
-        path = e.path == home ? "~" : e.path.starts_with?("#{home}/") ? "~#{e.path[home.size..]}" : e.path
-        Snapshot::Entry.new(path, e.tags, e.basename, ttls, Doma::GitDetector.origin_url(e.path))
+      entries = [] of Snapshot::Entry
+      db.each_snapshot_row do |(path, basename, tag, expires_at)|
+        entry = entries.last?
+        unless entry && entry.path == path
+          entry = Snapshot::Entry.new(path, [] of String, basename)
+          entries << entry
+        end
+        next unless tag
+        entry.tags << tag
+        if expires_at
+          (entry.expirations ||= {} of String => Int64)[tag] = expires_at
+        end
       end
-      Snapshot.new(snapshot_entries)
+
+      # Finish the read before running any potentially slow git probes.
+      if portable
+        home = Doma::Validator.canonicalize("~")
+        entries.each do |entry|
+          path = entry.path
+          entry.remote = Doma::GitDetector.origin_url(path)
+          entry.path = path == home ? "~" : path.starts_with?("#{home}/") ? "~#{path[home.size..]}" : path
+        end
+      end
+      Snapshot.new(entries)
     end
 
     def write(db : Doma::Database, format : Format, io : IO, portable : Bool = false)

@@ -5,7 +5,6 @@ require "../utils/atomic_file"
 require "../utils/config"
 require "../utils/errors"
 require "../utils/logger"
-require "../utils/sql"
 
 module Doma
   # Soft-delete recovery store. `rm` writes a snapshot of the entry here
@@ -174,34 +173,8 @@ module Doma
             cnn.scalar("SELECT id FROM directories WHERE path = ?", entry.path).as(Int64)
           end
 
-          # Two multi-row statements for the whole tag set: INSERT OR
-          # IGNORE every tag name (UNIQUE on `tags.name` keeps concurrent
-          # restores safe), resolve the ids in one IN-list lookup, then
-          # one INSERT for the join table.
-          #
-          # For a fresh restore (no live row) the join insert simply
-          # re-applies the snapshot's TTLs — the user opted in to that
-          # deadline once, and `prune_expired` lifts any now lapsed. For a
-          # `--merge` restore onto an existing live row the tag may already
-          # be present, so the conflict resolves to DO NOTHING: the *live*
-          # binding's TTL wins. Clobbering it with `excluded.expires_at`
-          # could replay a long-stale snapshot deadline onto a live tag —
-          # e.g. expire a tag the user has since made permanent. This
-          # matches `move_path`'s merge, which likewise keeps the
-          # destination's existing binding.
-          unless entry.tags.empty?
-            cnn.exec(
-              "INSERT OR IGNORE INTO tags (name, created_at) VALUES " \
-              "#{Doma::Sql.placeholders_for(entry.tags.size, "(?, ?)")}",
-              args: entry.tags.flat_map { |t| [t, now] of DB::Any }
-            )
-            ids = fetch_tag_ids(cnn, entry.tags)
-            cnn.exec(
-              "INSERT INTO directory_tags (directory_id, tag_id, expires_at) VALUES " \
-              "#{Doma::Sql.placeholders_for(entry.tags.size, "(?, ?, ?)")} " \
-              "ON CONFLICT(directory_id, tag_id) DO NOTHING",
-              args: entry.tags.flat_map { |t| [directory_id, ids[t], entry.expirations[t]?] of DB::Any }
-            )
+          db.attach_tags_tx(cnn, directory_id, entry.tags, now, keep_existing: true) do |tag|
+            entry.expirations[tag]?
           end
         end
 
@@ -274,18 +247,6 @@ module Doma
       kept = raw.select { |e| e.deleted_at >= cutoff }
       rewrite!(kept) if prune && kept.size != raw.size
       kept
-    end
-
-    # Resolve a batch of tag names to their ids in one round-trip.
-    # Returns the names that already exist; callers compare against the
-    # input to decide which need an INSERT OR IGNORE first.
-    private def fetch_tag_ids(cnn : DB::Connection, names : Array(String)) : Hash(String, Int64)
-      return {} of String => Int64 if names.empty?
-      args = names.map { |t| t.as(DB::Any) }
-      cnn.query_all(
-        "SELECT name, id FROM tags WHERE name IN (#{Doma::Sql.placeholders_for(names.size)})",
-        args: args, as: {String, Int64}
-      ).to_h
     end
 
     private def read_all : Array(Entry)

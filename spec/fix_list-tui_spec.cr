@@ -78,6 +78,33 @@ describe "list/tui fixes" do
       end
     end
 
+    it "combines normalized search, strict globs, exclusions, recency and expiry" do
+      pending! "binary not built" unless File.exists?(FIX_LT_BIN)
+      with_lt_home do |home|
+        stem = File.join(home, "프로젝트".unicode_normalize(:nfd))
+        Doma::Database.open(File.join(home, "doma.db")) do |db|
+          db.add("#{stem}-a", ["team/a", "dev"], validate_path: false)
+          db.add("#{stem}-b", ["team/b", "dev"], validate_path: false)
+          db.add("#{stem}-deep", ["team/a/sub", "dev"], validate_path: false)
+          db.add("#{stem}-skip", ["team/a", "dev", "skip"], validate_path: false)
+          db.add("#{stem}-old", ["team/a", "dev"], validate_path: false, expires_at: 1_i64)
+          db.add("#{stem}-other", ["dev"], validate_path: false)
+          db.add(File.join(home, "other"), ["team/a", "dev"], validate_path: false)
+          db.bump_used!("#{stem}-b")
+        end
+
+        args = ["list", "프로젝트", "-t", "team/*", "-t", "dev", "-x", "skip", "--by", "recent"]
+        paths = lt_run(args + ["--paths"], home)
+        paths[:status].success?.should be_true
+        paths[:out].lines.should eq(["#{stem}-b", "#{stem}-a"])
+        lt_run(args, home)[:err].should contain("2 tags hidden by TTL")
+        audit = lt_run(args + ["--include-expired", "--json"], home)
+        rows = JSON.parse(audit[:out]).as_a
+        rows.map(&.["path"].as_s).should eq(["#{stem}-b", "#{stem}-a", "#{stem}-old"])
+        rows.last["expirations"]["dev"].as_i.should eq(1)
+      end
+    end
+
     it "scopes the TTL footer to the filter, and shows it when an expired tag empties the result (#8)" do
       pending! "binary not built" unless File.exists?(FIX_LT_BIN)
       with_lt_home do |home|

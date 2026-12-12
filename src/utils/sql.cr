@@ -6,9 +6,25 @@ module Doma
   module Sql
     extend self
 
-    # Returns `?,?,?` (with `group = "?"`) or `(?, ?),(?, ?),...`
-    # (with a parenthesized group) — the chunk that goes inside an
-    # `IN (...)` clause or a multi-row `VALUES ...` tail.
+    # SQLite defaults to 999 host parameters on older builds and 32766
+    # on newer ones. Budget for the smaller limit, including fixed binds
+    # and every column of a multi-row VALUES clause.
+    MAX_BINDS = 999
+
+    def each_batch(values : Array, *, per_row : Int32 = 1, fixed : Int32 = 0, &)
+      unless fixed >= 0 && per_row > 0 && per_row <= MAX_BINDS - fixed
+        raise ArgumentError.new("invalid SQLite parameter budget")
+      end
+      return if values.empty?
+      size = (MAX_BINDS - fixed) // per_row
+      if values.size <= size
+        yield values
+      else
+        values.each_slice(size) { |batch| yield batch }
+      end
+    end
+
+    # Produce an IN-list or a multi-row VALUES tail.
     def placeholders_for(n : Int, group : String = "?") : String
       Array.new(n, group).join(",")
     end

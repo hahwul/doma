@@ -49,43 +49,32 @@ class Doma::Database
     )
     directory_id = cnn.scalar("SELECT id FROM directories WHERE path = ?", abs).as(Int64)
 
-    # Tag writes batched into three statements regardless of tag count,
-    # instead of three round trips *per* tag. On a bulk import (many
-    # entries, each re-running add_tx) that's the difference between
-    # ~3N and ~3 queries per directory. `clean_tags` is already
-    # de-duplicated by `Validator.tags!`, so no two rows below collide on
-    # the same conflict target within one statement.
-    unless clean_tags.empty?
-      # 1. Create any missing tag rows in one multi-row INSERT OR IGNORE.
-      #    Existing tags are skipped, preserving their original created_at.
-      tag_rows = Doma::Sql.placeholders_for(clean_tags.size, "(?, ?)")
-      tag_args = clean_tags.flat_map { |tag| [tag.as(DB::Any), now.as(DB::Any)] }
-      cnn.exec("INSERT OR IGNORE INTO tags (name, created_at) VALUES #{tag_rows}", args: tag_args)
+    attach_tags_tx(cnn, directory_id, clean_tags, now) { expires_at }
+    directory_id
+  end
 
-      # 2. Map every name → id in one IN-list SELECT.
-      name_placeholders = Doma::Sql.placeholders_for(clean_tags.size)
-      id_by_name = {} of String => Int64
-      cnn.query_all(
-        "SELECT name, id FROM tags WHERE name IN (#{name_placeholders})",
-        args: clean_tags.map(&.as(DB::Any)), as: {String, Int64}
-      ).each { |row| id_by_name[row[0]] = row[1] }
-
-      # 3. Upsert all associations in one multi-row statement. Each row
-      #    keeps the per-row ON CONFLICT semantics: re-tagging refreshes
-      #    expires_at — absent --ttl on a re-tag it reverts to permanent
-      #    (NULL), so "the latest add is the source of truth for this tag."
-      assoc_rows = Doma::Sql.placeholders_for(clean_tags.size, "(?, ?, ?)")
-      assoc_args = clean_tags.flat_map do |tag|
-        [directory_id.as(DB::Any), id_by_name[tag].as(DB::Any), expires_at.as(DB::Any)]
-      end
+  # Keep every batch in the caller's transaction. Re-tagging refreshes
+  # the TTL (including a reset to permanent). Restoring from trash must
+  # preserve a live binding even if the snapshot has a different TTL.
+  def attach_tags_tx(cnn : DB::Connection, directory_id : Int64, tags : Array(String), now : Int64,
+                     *, keep_existing : Bool = false, & : String -> Int64?)
+    conflict = keep_existing ? "DO NOTHING" : "DO UPDATE SET expires_at = excluded.expires_at"
+    Sql.each_batch(tags, per_row: 3) do |batch|
       cnn.exec(
-        "INSERT INTO directory_tags (directory_id, tag_id, expires_at) VALUES #{assoc_rows} " \
-        "ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at = excluded.expires_at",
-        args: assoc_args
+        "INSERT OR IGNORE INTO tags (name, created_at) VALUES #{Sql.placeholders_for(batch.size, "(?, ?)")}",
+        args: batch.flat_map { |tag| [tag, now] of DB::Any }
+      )
+      ids = cnn.query_all(
+        "SELECT name, id FROM tags WHERE name IN (#{Sql.placeholders_for(batch.size)})",
+        args: batch, as: {String, Int64}
+      ).to_h
+      cnn.exec(
+        "INSERT INTO directory_tags (directory_id, tag_id, expires_at) VALUES " \
+        "#{Sql.placeholders_for(batch.size, "(?, ?, ?)")} " \
+        "ON CONFLICT(directory_id, tag_id) #{conflict}",
+        args: batch.flat_map { |tag| [directory_id, ids[tag], yield tag] of DB::Any }
       )
     end
-
-    directory_id
   end
 
   # Run a block inside a single transaction. Used by the importer to
@@ -131,15 +120,12 @@ class Doma::Database
       next unless directory_id
       result = RemoveTagsResult::NoMatch
 
-      # One IN-list DELETE instead of a SELECT + DELETE pair per tag —
-      # the same batching `add_tx` uses for its tag writes.
-      unless tags.empty?
-        placeholders = Doma::Sql.placeholders_for(tags.size)
-        args = [directory_id.as(DB::Any)] + tags.map(&.as(DB::Any))
+      Sql.each_batch(tags, fixed: 1) do |batch|
+        placeholders = Sql.placeholders_for(batch.size)
         deleted = cnn.exec(
           "DELETE FROM directory_tags WHERE directory_id = ? " \
           "AND tag_id IN (SELECT id FROM tags WHERE name IN (#{placeholders}))",
-          args: args
+          directory_id, args: batch
         ).rows_affected
         result = RemoveTagsResult::Removed if deleted > 0
       end

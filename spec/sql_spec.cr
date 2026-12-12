@@ -23,4 +23,21 @@ describe Doma::Sql do
       Doma::Sql.placeholders_for(4, "(?, ?)").scan(/\(\?, \?\)/).size.should eq(4)
     end
   end
+
+  describe ".each_batch" do
+    it "accounts for fixed parameters and each column without losing the tail" do
+      values = (1..1000).to_a
+      batches = [] of Array(Int32)
+      Doma::Sql.each_batch(values, per_row: 3, fixed: 1) { |batch| batches << batch }
+      batches.map(&.size).should eq([332, 332, 332, 4])
+      batches.flatten.should eq(values)
+    end
+
+    it "skips empty inputs and rejects budgets that cannot fit one row" do
+      Doma::Sql.each_batch([] of Int32) { fail "unexpected empty batch" }
+      expect_raises(ArgumentError) do
+        Doma::Sql.each_batch([1], fixed: Doma::Sql::MAX_BINDS) { }
+      end
+    end
+  end
 end

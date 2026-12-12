@@ -521,6 +521,43 @@ describe Doma::Exporter do
     end
   end
 
+  it "reads one snapshot while a second connection updates a later directory" do
+    with_temp_db do |db|
+      future = Time.utc.to_unix + 3600
+      db.add("/export/a", ["first"], validate_path: false)
+      db.add("/export/b", ["timed"], validate_path: false, expires_at: future)
+      seen = [] of {String, String?, Int64?}
+      Doma::Database.open(File.join(Doma::Config.home, "doma.db")) do |writer|
+        db.each_snapshot_row do |(path, _, tag, expiry)|
+          seen << {path, tag, expiry}
+          if path == "/export/a"
+            writer.add("/export/b", ["timed"], validate_path: false)
+          end
+        end
+      end
+      seen.should eq([{"/export/a", "first", nil}, {"/export/b", "timed", future}])
+      Doma::Exporter.build(db).entries.last.expirations.should be_nil
+    end
+  end
+
+  it "keeps empty and fully expired directories and pairs sorted live tags with their deadlines" do
+    with_temp_db do |db|
+      future = Time.utc.to_unix + 3600
+      db.add("/export/c", ["z", "a"], validate_path: false, expires_at: future)
+      db.add("/export/c", ["b"], validate_path: false, expires_at: future + 1)
+      db.add("/export/c", ["old"], validate_path: false, expires_at: 1_i64)
+      db.add("/export/b", ["old"], validate_path: false, expires_at: 1_i64)
+      db.add("/export/a", [] of String, validate_path: false)
+
+      entries = Doma::Exporter.build(db).entries
+      entries.map(&.path).should eq(["/export/a", "/export/b", "/export/c"])
+      entries.map(&.tags).should eq([[] of String, [] of String, ["a", "b", "z"]])
+      entries[0].expirations.should be_nil
+      entries[1].expirations.should be_nil
+      entries[2].expirations.should eq({"a" => future, "b" => future + 1, "z" => future})
+    end
+  end
+
   it "emits expirations only for tags with a future TTL" do
     with_temp_db do |db|
       tmp = File.tempname("doma-exp-mixed")

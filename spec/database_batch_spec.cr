@@ -1,0 +1,68 @@
+require "./spec_helper"
+
+describe "Batched SQLite operations" do
+  it "counts each id once and returns the requested TTLs on both sides of a batch boundary" do
+    with_temp_db do |db|
+      past = Time.utc.to_unix - 60
+      future = past + 3600
+      first = db.add("/batch/a", ["old"], validate_path: false, expires_at: past)
+      last = db.add("/batch/b", ["old"], validate_path: false, expires_at: past)
+      db.add("/batch/b", ["live"], validate_path: false, expires_at: future)
+      db.add("/batch/c", ["outside"], validate_path: false, expires_at: past)
+      ids = [first] + Array.new(1000) { |i| -(i + 1).to_i64 } + [last, first]
+
+      db.expired_tag_count.should eq(3)
+      db.expired_tag_count([] of Int64).should eq(0)
+      db.expired_tag_count(ids).should eq(2)
+      db.tag_expirations_bulk(ids).should eq({last => {"live" => future}})
+      db.tag_expirations_bulk(ids, include_past: true).should eq({
+        first => {"old" => past},
+        last  => {"live" => future, "old" => past},
+      })
+
+      db.remove_ids!(ids).should eq(2)
+      db.tag_names.should eq(["outside"])
+    end
+  end
+
+  it "rolls back earlier deletes if the last batch fails" do
+    with_temp_db do |db|
+      first = db.add("/batch/a", ["a"], validate_path: false)
+      last = db.add("/batch/b", ["b"], validate_path: false)
+      db.db.exec(<<-SQL)
+        CREATE TRIGGER block_delete BEFORE DELETE ON directories
+        WHEN OLD.basename = 'b'
+        BEGIN
+          SELECT RAISE(ABORT, 'blocked batch');
+        END
+        SQL
+      ids = [first] + Array.new(1000) { |i| -(i + 1).to_i64 } + [last]
+      expect_raises(SQLite3::Exception, /blocked batch/) { db.remove_ids!(ids) }
+      db.directories.map(&.id).should eq([first, last])
+      db.tag_names.should eq(["a", "b"])
+      # Retry the same statements after removing the cause. This also
+      # resets the driver's cached statement before SQLite finalizes it.
+      db.db.exec("DROP TRIGGER block_delete")
+      db.remove_ids!(ids).should eq(2)
+    end
+  end
+
+  it "preserves live TTLs on restore and refreshes them on add across batches" do
+    with_temp_db do |db|
+      path = File.join(Doma::Config.home, "many")
+      tags = Array.new(1001) { |i| "tag-#{i}" }
+      future = Time.utc.to_unix + 3600
+      id = db.add(path, tags, validate_path: false, expires_at: future)
+      snapshot = Doma::Trash.snapshot(db, path) || fail "expected a trash snapshot"
+      Doma::Trash.add!(snapshot)
+      db.remove_tags(path, tags).removed?.should be_true
+      db.tag_names.should be_empty
+      db.add(path, [tags.last], validate_path: false)
+      Doma::Trash.restore!(db, snapshot, merge: true).should be_true
+      db.tag_expirations(id).should eq(tags[0...-1].to_h { |t| {t, future} })
+      db.add(path, tags, validate_path: false)
+      db.tag_expirations(id).should be_empty
+      db.find_entry(path).try(&.tags).should eq(tags.sort)
+    end
+  end
+end
