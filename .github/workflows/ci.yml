@@ -9,6 +9,8 @@ on:
       - docker/Dockerfile
       - .dockerignore
       - "**/*.cr"
+      - "bench/*.py"
+      - "spec/*.py"
   push:
     branches: [main]
   workflow_dispatch:
@@ -50,6 +52,24 @@ jobs:
         run: shards build
       - name: Run specs
         run: crystal spec
+
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.0
+      - name: Build release binary
+        run: |
+          sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+          shards install --frozen
+          shards build --release --no-debug
+      - name: Check listing performance and memory
+        run: python3 bench/regression.py
+      - name: Exercise concurrent reads, writes and prune
+        run: python3 bench/stress.py --seconds 30
 
   lint:
     runs-on: ubuntu-latest
