@@ -109,19 +109,21 @@ jobs:
       - name: Copy artifacts
         run: |
           mkdir -p output
-          # abuild emits doma-${VERSION}-r${pkgrel}.apk without arch in the
-          # filename, so rename it to include the arch and avoid x86_64 /
-          # aarch64 jobs overwriting each other on the GitHub Release.
-          for src in $(find /home/builder/packages -name "*.apk" ! -name "APKINDEX*"); do
-            cp "$src" "output/doma-${{ env.VERSION }}-${{ matrix.arch }}.apk"
-          done
-          ls -la output/
+          # abuild 3.18 moved the repository from ~/packages to the XDG
+          # data directory. Match only the package for this matrix job.
+          src="$(find /home/builder -type f -path "*/${{ matrix.arch }}/doma-${VERSION}-r0.apk")"
+          if [ ! -s "$src" ]; then
+            echo "::error::Expected one non-empty doma APK for ${{ matrix.arch }} under /home/builder"
+            exit 1
+          fi
+          cp "$src" "output/doma-${VERSION}-${{ matrix.arch }}.apk"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
         with:
           name: doma-${{ env.VERSION }}-${{ matrix.arch }}.apk
           path: output/*.apk
+          if-no-files-found: error
 
       - name: Upload .apk to Release
         if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.upload_to_release)
