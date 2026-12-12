@@ -145,12 +145,12 @@ module Doma::CLI
           return
         end
 
-        # Hydrate every entry's TTL map once so the per-row loops below
-        # (both JSON and text rendering) can do a hash lookup instead of
-        # a fresh SQL round trip per entry. Empty hash for an entry with
-        # all-permanent tags falls out naturally.
-        ttl_by_id = db.tag_expirations_bulk(entries.map(&.id), include_past: include_expired)
+        if paths_only && !entries.empty?
+          emit_paths(entries, group_by_tag, null_sep)
+          return
+        end
 
+        ttl_by_id = db.tag_expirations_bulk(entries.map(&.id), include_past: include_expired)
         if json_mode
           emit_json(entries, ttl_by_id, group_by_tag, check_existence)
           return
@@ -160,26 +160,25 @@ module Doma::CLI
         # That flag can widen the result (`-t old` with `old` expired), so
         # recollect with it on. With @sets, count only the listed entries
         # instead of re-probing git for the wider pool.
-        hidden_ttl = -> do
-          if include_expired || Doma::Logger.quiet?
-            0_i64
-          else
-            pool = set_in.empty? && set_ex.empty? ? collect(db, tag_in, tag_ex, query, by, true) : entries
-            db.expired_tag_count(pool.map(&.id))
-          end
-        end
+        hidden_ttl = if include_expired || Doma::Logger.quiet?
+                       0_i64
+                     elsif !set_in.empty? || !set_ex.empty?
+                       db.expired_tag_count(entries.map(&.id))
+                     elsif tag_in.empty? && tag_ex.empty? && query.nil?
+                       db.expired_tag_count
+                     elsif db.expired_tags?
+                       pool = collect(db, tag_in, tag_ex, query, by, true)
+                       db.expired_tag_count(pool.map(&.id))
+                     else
+                       0_i64
+                     end
 
         if entries.empty?
-          report_empty(db, tags, excludes, query, hidden_ttl.call)
+          report_empty(db, tags, excludes, query, hidden_ttl)
           return
         end
 
-        if paths_only
-          emit_paths(entries, group_by_tag, null_sep)
-          return
-        end
-
-        emit_text(entries, ttl_by_id, group_by_tag, check_existence, hidden_ttl.call)
+        emit_text(entries, ttl_by_id, group_by_tag, check_existence, hidden_ttl)
       end
     end
 
@@ -413,32 +412,17 @@ module Doma::CLI
         input == "."
     end
 
-    # Compose the two filters. Doing the intersection client-side keeps
-    # the SQL straightforward — both `directories(tag)` and `search(query)`
-    # already exist and are tested in isolation. Multi-tag AND and `-x`
-    # are checked against each row's tag list (`TagGlob.satisfy?`), the
-    # same gate `run`, `status`, and the TUI use.
-    #
-    # SQLite's GLOB is a permissive `*`-anywhere matcher, including across
-    # `/`. We re-tighten that to shell-glob semantics in Crystal — `*`
-    # doesn't cross `/`, `**` does — by post-filtering with `TagGlob`.
-    # The SQL still does the heavy lifting (tag join, sort, expiry
-    # filter); the post-filter just trims false positives the strict
-    # rules wouldn't accept.
+    # Use the first tag to narrow the SQL read before substring matching.
+    # SQLite GLOB crosses slashes, so apply strict glob rules to the same
+    # rows, along with any additional includes and excludes.
     private def collect(db : Doma::Database, tags : Array(String), excludes : Array(String), query : String?, sort : Doma::Database::SortBy, include_expired : Bool) : Array(Doma::Entry)
-      # The first tag narrows the SQL read; `satisfy?` applies the strict
-      # glob rules to every include and exclude against each row's tags.
-      base = if tags.empty? && query
-               db.search(query, sort: sort, include_expired: include_expired)
+      base = if query
+               db.search(query, tag: tags.first?, sort: sort, include_expired: include_expired)
              else
                db.directories(tags.first?, sort: sort, include_expired: include_expired)
              end
-      base = base.select { |e| Doma::TagGlob.satisfy?(e.tags, tags, excludes) } unless tags.empty? && excludes.empty?
-
-      return base if query.nil? || tags.empty?
-
-      tagged_ids = base.map(&.id).to_set
-      db.search(query, sort: sort, include_expired: include_expired).select { |e| tagged_ids.includes?(e.id) }
+      return base if tags.empty? && excludes.empty?
+      base.select! { |e| Doma::TagGlob.satisfy?(e.tags, tags, excludes) }
     end
 
     private def empty_message(tags : Array(String), query : String?, excludes : Array(String)) : String

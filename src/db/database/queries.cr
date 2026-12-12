@@ -53,6 +53,22 @@ class Doma::Database
     rows.map { |row| build_entry(row) }
   end
 
+  # A single SQLite statement gives export a consistent view of tags
+  # and deadlines even when another shell re-tags a directory mid-read.
+  # Filter on the join so untagged and fully expired paths survive.
+  def each_snapshot_row(&)
+    @db.query_each(<<-SQL, Time.utc.to_unix) do |row|
+      SELECT d.path, d.basename, t.name, dt.expires_at
+      FROM directories d
+      LEFT JOIN directory_tags dt ON dt.directory_id = d.id
+        AND (dt.expires_at IS NULL OR dt.expires_at > ?)
+      LEFT JOIN tags t ON t.id = dt.tag_id
+      ORDER BY d.path, t.name
+      SQL
+      yield row.read(String, String, String?, Int64?)
+    end
+  end
+
   record TagSummary, name : String, count : Int64
 
   # "Name tags": a tag on exactly one directory that is just that
@@ -128,18 +144,29 @@ class Doma::Database
     rows.map { |row| build_entry(row) }
   end
 
+  # A filtered listing only needs to know whether to widen the query.
+  def expired_tags? : Bool
+    @db.scalar("SELECT EXISTS(SELECT 1 FROM directory_tags WHERE #{IS_EXPIRED})").as(Int64) == 1
+  end
+
   # Number of `directory_tags` rows whose TTL has lapsed, optionally
   # only on directories `ids`. The list command passes the entries
   # `--include-expired` would show, so its "N tag(s) hidden by TTL"
   # banner counts what that flag would actually change, not the whole DB.
   def expired_tag_count(ids : Array(Int64)? = nil) : Int64
-    return 0_i64 if ids && ids.empty?
-    uniq_ids = ids.try(&.uniq) || [] of Int64
-    scope = ids ? " AND directory_id IN (#{Doma::Sql.placeholders_for(uniq_ids.size)})" : ""
-    @db.scalar(
-      "SELECT COUNT(*) FROM directory_tags WHERE #{IS_EXPIRED}#{scope}",
-      args: uniq_ids.map(&.as(DB::Any))
-    ).as(Int64)
+    return @db.scalar("SELECT COUNT(*) FROM directory_tags WHERE #{IS_EXPIRED}").as(Int64) unless ids
+
+    # A repeated id must count only once, even across batch boundaries.
+    now = Time.utc.to_unix
+    count = 0_i64
+    Sql.each_batch(ids.uniq, fixed: 1) do |batch|
+      count += @db.scalar(
+        "SELECT COUNT(*) FROM directory_tags WHERE expires_at <= ? " \
+        "AND directory_id IN (#{Sql.placeholders_for(batch.size)})",
+        now, args: batch
+      ).as(Int64)
+    end
+    count
   end
 
   # Substring search across path, basename, and tag name. Returns
@@ -154,63 +181,37 @@ class Doma::Database
   # hit only counts for tags `directories` returns, i.e. active ones
   # unless `include_expired` — so `-t TAG --include-expired <query>`
   # honors the flag end-to-end.
-  def search(query : String, *, sort : SortBy = SortBy::Path, include_expired : Bool = false) : Array(Entry)
+  def search(query : String, *, tag : String? = nil, sort : SortBy = SortBy::Path, include_expired : Bool = false) : Array(Entry)
     q = query.unicode_normalize(:nfc).downcase
-    directories(sort: sort, include_expired: include_expired).select do |e|
+    directories(tag, sort: sort, include_expired: include_expired).select! do |e|
       e.path.unicode_normalize(:nfc).downcase.includes?(q) ||
         e.basename.unicode_normalize(:nfc).downcase.includes?(q) ||
         e.tags.any?(&.unicode_normalize(:nfc).downcase.includes?(q))
     end
   end
 
-  # Returns a {tag_name => expires_at_epoch} map for all tags on the
-  # given directory whose TTL is still in the future. Used by the
-  # exporter so snapshot round-trips preserve TTL information instead
-  # of silently promoting timed tags to permanent ones.
+  # Include lapsed deadlines when inspecting or trashing a directory.
   def tag_expirations(directory_id : Int64, *, include_past : Bool = false) : Hash(String, Int64)
-    # `include_past` is for callers (like `list --include-expired`)
-    # that want already-lapsed TTLs included so they can display
-    # them. The default keeps the old export-time behavior of only
-    # surfacing future expirations.
     tag_expirations_bulk([directory_id], include_past: include_past)[directory_id]? || {} of String => Int64
   end
 
-  # Bulk variant of `tag_expirations`. Hydrates a `directory_id =>
-  # {tag_name => expires_at}` map in one round trip instead of
-  # querying once per directory. The list render loop calls
-  # `tag_expirations` for *every* entry — at 10k rows that's the
-  # difference between ~18ms (1k+ tiny queries) and a single
-  # full-table scan that finishes in well under a millisecond.
-  #
-  # `ids` is intentionally accepted as `Array(Int64)` rather than a
-  # Set so callers don't have to convert; we deduplicate internally
-  # before the IN-list to avoid quadratic placeholder growth on
-  # repeated ids (which the GROUP_CONCAT producer never emits anyway,
-  # but the API stays robust).
+  # Use one cutoff for all batches. Each directory belongs to one batch,
+  # so ordering by name keeps its JSON output stable.
   def tag_expirations_bulk(ids : Array(Int64), *, include_past : Bool = false) : Hash(Int64, Hash(String, Int64))
     result = {} of Int64 => Hash(String, Int64)
-    return result if ids.empty?
-
-    uniq_ids = ids.uniq
-    placeholders = Doma::Sql.placeholders_for(uniq_ids.size)
-    future_only = include_past ? "" : " AND dt.expires_at > #{NOW_EPOCH}"
-
-    # `Array(DB::Any)` is the type the driver wants for splatted
-    # parameters; we widen the Int64 ids into it before passing.
-    args = uniq_ids.map { |id| id.as(DB::Any) }
-    # Name order, like the tag lists, so `export` output stays diffable.
-    rows = @db.query_all(
-      "SELECT dt.directory_id, t.name, dt.expires_at FROM directory_tags dt " \
-      "INNER JOIN tags t ON t.id = dt.tag_id " \
-      "WHERE dt.directory_id IN (#{placeholders}) " \
-      "  AND dt.expires_at IS NOT NULL" \
-      "#{future_only} " \
-      "ORDER BY t.name",
-      args: args, as: {Int64, String, Int64}
-    )
-    rows.each do |row|
-      dir_id, name, exp = row
-      (result[dir_id] ||= {} of String => Int64)[name] = exp
+    cutoff = include_past ? nil : Time.utc.to_unix
+    Sql.each_batch(ids.uniq, fixed: 1) do |batch|
+      @db.query_each(
+        "SELECT dt.directory_id, t.name, dt.expires_at FROM directory_tags dt " \
+        "INNER JOIN tags t ON t.id = dt.tag_id " \
+        "WHERE dt.expires_at IS NOT NULL AND (?1 IS NULL OR dt.expires_at > ?1) " \
+        "AND dt.directory_id IN (#{Sql.placeholders_for(batch.size)}) " \
+        "ORDER BY t.name",
+        cutoff, args: batch
+      ) do |row|
+        dir_id, name, exp = row.read(Int64, String, Int64)
+        (result[dir_id] ||= {} of String => Int64)[name] = exp
+      end
     end
     result
   end

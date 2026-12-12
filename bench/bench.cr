@@ -72,9 +72,13 @@ with_seeded_db do |db|
   time("directories('tag-3')") { db.directories("tag-3").size }
   time("directories(sort: Recent)") { db.directories(sort: Doma::Database::SortBy::Recent).size }
   time("search('dir-9')") { db.search("dir-9").size }
+  time("search('dir-9', tag: 'tag-3')") { db.search("dir-9", tag: "tag-3").size }
+  ids = db.directories.map(&.id)
+  time("tag_expirations_bulk") { db.tag_expirations_bulk(ids) }
 
   puts ""
   puts "Aggregate operations:"
+  time("export snapshot") { Doma::Exporter.build(db).entries.size }
   time("all_tags") { db.all_tags.size }
   time("stats(top=10, recent=5, used=5)") { db.stats }
   time("dead_paths") { db.dead_paths.size }

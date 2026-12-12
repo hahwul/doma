@@ -85,10 +85,11 @@ class Doma::Database
     removed = 0
     @db.transaction do |tx|
       cnn = tx.connection
-      placeholders = Doma::Sql.placeholders_for(ids.size)
-      args = ids.map(&.as(DB::Any))
-      result = cnn.exec("DELETE FROM directories WHERE id IN (#{placeholders})", args: args)
-      removed = result.rows_affected.to_i
+      Sql.each_batch(ids) do |batch|
+        placeholders = Sql.placeholders_for(batch.size)
+        result = cnn.exec("DELETE FROM directories WHERE id IN (#{placeholders})", args: batch)
+        removed += result.rows_affected.to_i
+      end
       cleanup_orphans_tx(cnn)
     end
     removed
