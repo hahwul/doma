@@ -93,6 +93,21 @@ describe Doma::TUI::Query do
       result.first.entry.path.should eq("/p/doma")
     end
 
+    it "merges overlapping terms on the displayed NFC path and honors path: scoring" do
+      paths = [entry("/p/글"), entry("/p/한글".unicode_normalize(:nfd))]
+      result = Doma::TUI::Query.filter(paths, Doma::TUI::Query.parse("글 path:한글"))
+      result.size.should eq(1)
+      result.first.positions.should eq([3, 4])
+      result.first.score.should eq(88)
+    end
+
+    it "preserves input order and separate highlights when fuzzy scores tie" do
+      paths = [entry("/z/a"), entry("/p/ba"), entry("/b/a")]
+      result = Doma::TUI::Query.filter(paths, Doma::TUI::Query.parse("a"))
+      result.map(&.entry.path).should eq(["/z/a", "/b/a", "/p/ba"])
+      result.map(&.positions).should eq([[3], [3], [4]])
+    end
+
     it "combines a tag gate with a fuzzy term" do
       result = Doma::TUI::Query.filter(entries, Doma::TUI::Query.parse("tag:web api"))
       result.map(&.entry.path).should eq(["/p/domain-api"])

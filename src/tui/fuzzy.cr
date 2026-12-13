@@ -44,65 +44,59 @@ module Doma
       # `basename_bonus` rewards matches confined to the final path segment;
       # the `path:` query operator disables it to weigh all segments equally.
       def score(query : String, target : String, *, basename_bonus : Bool = true) : Match?
-        return Match.new(0, [] of Int32) if query.empty?
-
-        # Lowercase per char, not per string: `"İ".downcase` is two chars, so
-        # a whole-string downcase would shift every later index.
-        q = query.chars.map(&.downcase)
-        original = target.chars
-        lowered = original.map(&.downcase)
-
-        positions = [] of Int32
-        total = 0
-        qi = 0
-        ti = 0
-        last_match = -1
-        gap_total = 0
-
-        while qi < q.size
-          # Advance to the next target char equal to the current query char.
-          while ti < lowered.size && lowered[ti] != q[qi]
-            ti += 1
-          end
-          return if ti >= lowered.size
-
-          total += MATCH
-          total += BOUNDARY if ti == 0 || BOUNDARY_BEFORE.includes?(lowered[ti - 1])
-          total += START if positions.empty? && ti == 0
-          total += CAMEL if ti > 0 && original[ti].uppercase? && original[ti - 1].lowercase?
-
-          if last_match >= 0
-            gap = ti - last_match - 1
-            if gap == 0
-              total += CONSECUTIVE
-            else
-              gap_total += gap
-            end
-          elsif ti > 0
-            total -= LEAD_GAP
-          end
-
-          positions << ti
-          last_match = ti
-          qi += 1
-          ti += 1
-        end
-
-        total -= Math.min(gap_total * GAP_PENALTY, GAP_CAP)
-
-        if basename_bonus
-          start = basename_start(target)
-          total += BASENAME if positions.all? { |p| p >= start }
-        end
-
-        Match.new(total, positions)
+        Pattern.new(query, basename_bonus: basename_bonus).score(target)
       end
 
-      # Codepoint index of the first character of the basename — one past the
-      # last `/`, or 0 when the target has no separator.
-      private def basename_start(target : String) : Int32
-        idx = target.rindex('/')
-        idx ? idx + 1 : 0
+      # Prepare each term once per filter pass. Downcase per character:
+      # "İ".downcase expands to two codepoints and would shift highlights.
+      struct Pattern
+        @chars : Array(Char)
+
+        def initialize(query : String, *, @basename_bonus : Bool = true)
+          @chars = query.chars.map!(&.downcase)
+        end
+
+        def score(target : String) : Match?
+          return Match.new(0, [] of Int32) if @chars.empty?
+
+          positions = [] of Int32
+          total = 0
+          gap_total = 0
+          previous = '\0'
+
+          target.each_char_with_index do |char, index|
+            if char.downcase == @chars[positions.size]
+              total += MATCH
+              total += BOUNDARY if index == 0 || BOUNDARY_BEFORE.includes?(previous)
+              total += CAMEL if index > 0 && char.uppercase? && previous.lowercase?
+
+              if last = positions.last?
+                gap = index - last - 1
+                total += CONSECUTIVE if gap == 0
+                gap_total += gap
+              else
+                total += index == 0 ? START : -LEAD_GAP
+              end
+
+              positions << index
+              break if positions.size == @chars.size
+            end
+            previous = char
+          end
+          return unless positions.size == @chars.size
+
+          total -= Math.min(gap_total * GAP_PENALTY, GAP_CAP)
+          # Greedy matches are strictly increasing, so only the first matters.
+          total += BASENAME if @basename_bonus && positions.first >= basename_start(target)
+          Match.new(total, positions)
+        end
+
+        # Codepoint index of the first character of the basename — one past the
+        # last `/`, or 0 when the target has no separator.
+        private def basename_start(target : String) : Int32
+          idx = target.rindex('/')
+          idx ? idx + 1 : 0
+        end
       end
     end
   end

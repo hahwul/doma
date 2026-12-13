@@ -58,5 +58,17 @@ describe Doma::TUI::Fuzzy do
       # must be the codepoint index so highlight lines up with set_cell.
       score!("한", "/x/한국").positions.should eq([3])
     end
+
+    it "keeps character indices and camel-case scoring across expanding lowercase mappings" do
+      match = score!("İab", "/İaB")
+      match.positions.should eq([1, 2, 3])
+      match.score.should eq(106)
+    end
+
+    it "caps long gaps and checks for separators beyond the final match" do
+      match = score!("ab", "a" + "x" * 40 + "b/tail")
+      match.positions.should eq([0, 41])
+      match.score.should eq(20)
+    end
   end
 end

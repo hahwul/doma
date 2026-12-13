@@ -83,4 +83,12 @@ with_seeded_db do |db|
   time("stats(top=10, recent=5, used=5)") { db.stats }
   time("dead_paths") { db.dead_paths.size }
   time("tag_names") { db.tag_names.size }
+
+  puts ""
+  puts "Interactive finder:"
+  entries = db.directories(sort: Doma::Database::SortBy::Recent)
+  ["", "tag:tag-3", "dir", "dir9", "xyz", "path:tmp dir9"].each do |query|
+    parsed = Doma::TUI::Query.parse(query)
+    time("filter(#{query.inspect})", runs: 21) { Doma::TUI::Query.filter(entries, parsed).size }
+  end
 end
