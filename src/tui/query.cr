@@ -58,36 +58,22 @@ module Doma
       # survivors sorted by score (desc) with a *stable* tiebreak on the input
       # order — so an empty query preserves the caller's ordering (recency).
       def filter(entries : Array(Entry), parsed : Parsed) : Array(Scored)
+        patterns = parsed.terms.map { |term| Fuzzy::Pattern.new(term.text, basename_bonus: !term.path_only) }
         scored = [] of Scored
 
         entries.each do |entry|
           next unless TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
           next unless id_satisfy?(entry, parsed)
 
-          total = 0
-          positions = [] of Int32
-          ok = true
-          # macOS hands back decomposed (NFD) Hangul/accents; match against
-          # NFC so typed queries hit. The TUI draws the same NFC string, so
-          # `positions` index into what's on screen.
-          path = entry.path.unicode_normalize(:nfc)
-          parsed.terms.each do |term|
-            match = Fuzzy.score(term.text, path, basename_bonus: !term.path_only)
-            unless match
-              ok = false
-              break
-            end
-            total += match.score
-            positions.concat(match.positions)
+          if result = score_entry(entry, patterns)
+            scored << result
           end
-          next unless ok
-
-          scored << Scored.new(entry, total, positions.uniq!.sort!)
         end
 
-        # `sort_by!` is stable, so equal scores keep their incoming
-        # (recency) order.
-        scored.sort_by! { |s| -s.score }
+        # With only gates every score is zero. Otherwise sort stably in
+        # place so equal scores keep their incoming recency order.
+        scored.sort! { |a, b| b.score <=> a.score } unless patterns.empty?
+        scored
       end
 
       # Case-insensitive substring match on the path or the `#tag` list —
@@ -102,6 +88,28 @@ module Doma
           e.path.unicode_normalize(:nfc).downcase.includes?(q) ||
             e.tags.map { |t| "##{t}" }.join(' ').unicode_normalize(:nfc).downcase.includes?(q)
         end
+      end
+
+      private def score_entry(entry : Entry, patterns : Array(Fuzzy::Pattern)) : Scored?
+        return Scored.new(entry, 0, [] of Int32) if patterns.empty?
+
+        # Match the same NFC path the TUI draws, including on macOS.
+        path = entry.path.unicode_normalize(:nfc)
+        first = patterns.first.score(path)
+        return unless first
+
+        # One term already has sorted, distinct positions. Reuse its array
+        # and only merge highlights when there are additional terms.
+        total = first.score
+        positions = first.positions
+        (1...patterns.size).each do |i|
+          match = patterns[i].score(path)
+          return unless match
+          total += match.score
+          positions.concat(match.positions)
+        end
+        positions.uniq!.sort! if patterns.size > 1
+        Scored.new(entry, total, positions)
       end
 
       private def strip_prefix(token : String, prefix : String) : String?
