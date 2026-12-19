@@ -129,42 +129,19 @@ module Doma::CLI
       raise Doma::ValidationError.new("tag is required") if tags.empty?
 
       targets = Doma::Database.open do |db|
-        matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs)
-        if matches.empty?
-          raise Doma::NotFoundError.new(
-            "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
-            hint: SweepArgs.miss_hint(tags, db.tag_names)
-          )
+        # A preview needs paths and the exact count, but no environment
+        # variables. Keep the full selector for globs and dynamic sets.
+        if dry_run && SweepArgs.literal_paths?(tags, excludes)
+          paths = [] of String
+          db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) { |path| paths << path }
+          no_targets!(db, tags, excludes) if paths.empty?
+          return preview(paths, tags, excludes, cmd_args, json_mode)
         end
+        matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs)
+        no_targets!(db, tags, excludes) if matches.empty?
         matches
       end
-
-      # Preview mode: `run <tag> -- <cmd>` fires immediately in every match,
-      # so give users a way to *see* the target set (and confirm the glob
-      # resolved as intended) before committing to a destructive sweep. The
-      # target paths go to stdout, one per line, so a dry-run composes with
-      # the rest of the shell exactly like `list --paths`.
-      if dry_run
-        if json_mode
-          # Preview rows carry no exit code — nothing ran. `dry_run` is
-          # always present (in both modes) so a consumer can tell a
-          # preview from a result without inspecting which keys exist.
-          JSON.build(STDOUT) do |json|
-            json.array { targets.each { |entry| {path: entry.path, dry_run: true}.to_json(json) } }
-          end
-          puts
-          return
-        end
-        # Summary on STDERR so STDOUT stays pure paths (pipeable like
-        # `list --paths`); mirrors where `run` prints its ▶/✓ chrome.
-        # Suppressed under -q, which asks for just the machine-readable set.
-        unless Doma::Logger.quiet?
-          noun = targets.size == 1 ? "directory" : "directories"
-          STDERR.puts "[dry-run] would run `#{Process.quote(cmd_args)}` in #{targets.size} #{noun} tagged #{SweepArgs.phrase(tags, excludes)}"
-        end
-        targets.each { |entry| puts entry.path }
-        return
-      end
+      return preview(targets.map(&.path), tags, excludes, cmd_args, json_mode) if dry_run
 
       cmd = cmd_args.first
       cmd_rest = cmd_args[1..]
@@ -258,6 +235,34 @@ module Doma::CLI
         die_interrupted
       end
       exit(failed.empty? ? 0 : 1)
+    end
+
+    private def no_targets!(db : Doma::Database, tags : Array(String), excludes : Array(String)) : NoReturn
+      raise Doma::NotFoundError.new(
+        "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
+        hint: SweepArgs.miss_hint(tags, db.tag_names)
+      )
+    end
+
+    private def preview(paths : Array(String), tags : Array(String), excludes : Array(String), cmd_args : Array(String), json_mode : Bool)
+      if json_mode
+        # Preview rows carry no exit code — nothing ran. `dry_run` is
+        # always present (in both modes) so a consumer can tell a
+        # preview from a result without inspecting which keys exist.
+        JSON.build(STDOUT) do |json|
+          json.array { paths.each { |path| {path: path, dry_run: true}.to_json(json) } }
+        end
+        puts
+        return
+      end
+      # Summary on STDERR so STDOUT stays pure paths (pipeable like
+      # `list --paths`); mirrors where `run` prints its ▶/✓ chrome.
+      # Suppressed under -q, which asks for just the machine-readable set.
+      unless Doma::Logger.quiet?
+        noun = paths.size == 1 ? "directory" : "directories"
+        STDERR.puts "[dry-run] would run `#{Process.quote(cmd_args)}` in #{paths.size} #{noun} tagged #{SweepArgs.phrase(tags, excludes)}"
+      end
+      paths.each { |path| puts path }
     end
 
     # End the way an interrupted program should: by the signal itself, so a
