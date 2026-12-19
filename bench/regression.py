@@ -1,4 +1,4 @@
-"""Linux release-build guardrails for path projection and JSON memory use."""
+"""Linux release-build guardrails for path projection and streaming output."""
 
 import argparse
 import os
@@ -37,26 +37,35 @@ def check(binary, home):
 
     def run(*args, output=subprocess.DEVNULL):
         start = time.monotonic()
-        subprocess.run([binary, "list", *args], env=env, check=True,
+        subprocess.run([binary, *args], env=env, check=True,
                        stdout=output, timeout=30)
         return time.monotonic() - start
 
-    run("--json")
+    run("list", "--json")
     count = 100_000
     seed(db, count)
-    cases = {"paths": ["--paths"], "tagged": ["-t", "work", "-0"], "json": ["--json"]}
+    # Each fixture entry has one expiration object. Export adds a root
+    # object. Count single-byte delimiters so chunks need no overlap.
+    cases = {
+        "paths": (["list", "--paths"], b"\n", count),
+        "tagged": (["list", "-t", "work", "-0"], b"\0", count),
+        "json": (["list", "--json"], b"{", count * 2),
+        "filtered": (["list", "-t", "work", "-x", "other", "-0"], b"\0", count),
+        "text": (["list", "--check"], b"\n", count),
+        "export": (["export", "--json"], b"{", count * 2 + 1),
+        "preview": (["run", "work", "--dry-run", "--json", "--", "true"], b"{", count),
+        "names": (["tags", "--names"], b"\n", 3),
+    }
     timings = {name: [] for name in cases}
-    for name, args in cases.items():
+    for name, (args, token, expected) in cases.items():
         # Verify the warm-up output without loading it into the parent process.
         with tempfile.TemporaryFile() as out:
             run(*args, output=out)
             out.seek(0)
-            token = {"paths": b"\n", "tagged": b"\0", "json": b"{"}[name]
             occurrences = sum(chunk.count(token) for chunk in iter(lambda: out.read(65536), b""))
-            # Each JSON entry contains its own expirations object.
-            assert occurrences == count * (2 if name == "json" else 1), name
+            assert occurrences == expected, name
     for _ in range(5):
-        for name, args in cases.items():
+        for name, (args, _, _) in cases.items():
             timings[name].append(run(*args))
     median = {name: statistics.median(values) for name, values in timings.items()}
     peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
@@ -67,7 +76,7 @@ def check(binary, home):
         if median[name] >= 0.65 * median["json"]:
             raise SystemExit(f"{name} projection regressed relative to JSON")
     if peak > 64:
-        raise SystemExit("listing peak RSS exceeded 64 MiB")
+        raise SystemExit("peak child RSS exceeded 64 MiB")
 
 
 if __name__ == "__main__":

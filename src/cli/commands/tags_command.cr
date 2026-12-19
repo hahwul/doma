@@ -56,37 +56,45 @@ module Doma::CLI
       end
 
       Doma::Database.open do |db|
-        tags = db.all_tags
-        if json_mode
-          puts tags.map { |t| {"name" => t.name, "count" => t.count} }.to_json
-          return
-        end
         if names_only
           sep = null_sep ? '\0' : '\n'
-          tags.each { |t| STDOUT.print(t.name); STDOUT.print(sep) }
+          db.each_active_tag_name { |name| STDOUT << name << sep }
           return
         end
-        if tags.empty?
+        if json_mode
+          JSON.build(STDOUT) do |json|
+            json.array do
+              db.each_tag_summary do |tag|
+                json.object do
+                  json.field "name", tag.name
+                  json.field "count", tag.count
+                end
+              end
+            end
+          end
+          puts
+          return
+        end
+        # Only the tree needs to retain the visible summaries.
+        tags = [] of Doma::Database::TagSummary
+        hidden = 0
+        any = false
+        db.each_tag_summary(check_name: !show_all) do |tag, is_name|
+          any = true
+          if is_name
+            hidden += 1
+          elsif tree_mode
+            tags << tag
+          else
+            puts "#{tag.name}\t#{tag.count}"
+          end
+        end
+        unless any
           STDERR.puts "no tags registered"
           return
         end
 
-        # The machine forms above keep every tag (completion reads
-        # --names); the human views drop name tags, which alias a single
-        # path and crowd out the tags that actually group directories.
-        hidden = 0
-        unless show_all
-          names = db.name_tags
-          shown = tags.reject { |t| names.includes?(t.name) }
-          hidden = tags.size - shown.size
-          tags = shown
-        end
-
-        if tree_mode
-          render_tree(tags)
-        else
-          tags.each { |t| puts "#{t.name}\t#{t.count}" }
-        end
+        render_tree(tags) if tree_mode
         if hidden > 0 && !Doma::Logger.quiet?
           STDERR.puts "(#{hidden} name #{hidden == 1 ? "tag" : "tags"} hidden: one directory each, same as its basename; --all shows them)"
         end

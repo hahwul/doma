@@ -549,7 +549,17 @@ describe Doma::Exporter do
       db.add("/export/b", ["old"], validate_path: false, expires_at: 1_i64)
       db.add("/export/a", [] of String, validate_path: false)
 
-      entries = Doma::Exporter.build(db).entries
+      snapshot = Doma::Exporter.build(db)
+      io = IO::Memory.new
+      Doma::Exporter.write(db, Doma::Exporter::Format::Json, io)
+      actual = JSON.parse(io.to_s).as_h
+      actual["generated_at"].as_i64.should be > 0
+      actual.delete("generated_at")
+      expected = JSON.parse(snapshot.to_json).as_h
+      expected.delete("generated_at")
+      actual.should eq(expected)
+
+      entries = snapshot.entries
       entries.map(&.path).should eq(["/export/a", "/export/b", "/export/c"])
       entries.map(&.tags).should eq([[] of String, [] of String, ["a", "b", "z"]])
       entries[0].expirations.should be_nil
