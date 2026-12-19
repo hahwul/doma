@@ -11,6 +11,10 @@ class Doma::Database
     Recent # most-recently-used first
   end
 
+  def empty? : Bool
+    @db.scalar("SELECT EXISTS(SELECT 1 FROM directories)").as(Int64).zero?
+  end
+
   # Two query shapes (with/without tag filter), both joining tags via a
   # correlated subquery + GROUP_CONCAT so each Entry comes back fully
   # hydrated in one round trip. Same pattern as `search()` — keeping

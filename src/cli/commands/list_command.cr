@@ -261,13 +261,13 @@ module Doma::CLI
       # Only suggest for literal (non-glob) tag names that aren't in
       # the catalog at all. An empty AND intersection between two
       # known tags is a legitimate result, not a typo.
-      if hint = SweepArgs.miss_hint(tags, db.tag_names)
+      if !tags.empty? && (hint = SweepArgs.miss_hint(tags, db.tag_names))
         Doma::Logger.detail(hint)
       end
       # First-run cue: an unfiltered, empty DB is almost always a
       # newcomer who just installed and ran `list` to see what doma
       # does. Point them at the obvious next step.
-      if tags.empty? && query.nil? && db.directories.empty?
+      if tags.empty? && query.nil? && db.empty?
         STDERR.puts "  hint: try `doma add .` to register the current directory"
       end
     end

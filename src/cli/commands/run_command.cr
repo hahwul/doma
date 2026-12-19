@@ -128,15 +128,15 @@ module Doma::CLI
       # by accident, so an include tag stays mandatory.
       raise Doma::ValidationError.new("tag is required") if tags.empty?
 
-      targets, all_tags = Doma::Database.open do |db|
-        {SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs).uniq!(&.path), db.tag_names}
-      end
-
-      if targets.empty?
-        raise Doma::NotFoundError.new(
-          "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
-          hint: SweepArgs.miss_hint(tags, all_tags)
-        )
+      targets = Doma::Database.open do |db|
+        matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs).uniq!(&.path)
+        if matches.empty?
+          raise Doma::NotFoundError.new(
+            "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
+            hint: SweepArgs.miss_hint(tags, db.tag_names)
+          )
+        end
+        matches
       end
 
       # Preview mode: `run <tag> -- <cmd>` fires immediately in every match,
