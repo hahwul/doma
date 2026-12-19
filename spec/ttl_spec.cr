@@ -438,3 +438,20 @@ describe "Schema v3: short_id" do
     end
   end
 end
+
+describe "active tag projections" do
+  it "agrees with summaries even for expired-only, mixed and orphan tags" do
+    with_temp_db do |db|
+      db.db.exec "INSERT INTO directories (path, basename, created_at, short_id) VALUES ('/a','a',0,'a'),('/b','b',0,'b')"
+      db.db.exec "INSERT INTO tags (name, created_at) VALUES ('z',0),('gone',0),('a',0),('unused',0)"
+      db.db.exec "INSERT INTO directory_tags VALUES (1,1,1),(2,1,NULL),(1,2,1),(1,3,4102444800)"
+      names = [] of String
+      db.each_active_tag_name { |name| names << name }
+      names.should eq(["a", "z"])
+      names.should eq(db.all_tags.map(&.name))
+      stats = db.stats(top_n: 0)
+      stats.total_tags.should eq(2)
+      stats.top_tags.should be_empty
+    end
+  end
+end

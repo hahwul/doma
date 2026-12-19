@@ -280,7 +280,7 @@ class Doma::Database
     # headline number matches the `Top tags` rows below (and `doma tags`)
     # rather than including tags whose only association has expired.
     total_tags = @db.scalar(
-      "SELECT COUNT(DISTINCT dt.tag_id) FROM directory_tags dt WHERE #{NOT_EXPIRED_DT}"
+      "SELECT COUNT(*) FROM tags t WHERE #{ACTIVE_TAG}"
     ).as(Int64)
 
     # Same expired-aware counting as `all_tags`: ignore expired
