@@ -56,14 +56,14 @@ module Doma::CLI
       end
 
       Doma::Database.open do |db|
+        if names_only
+          sep = null_sep ? '\0' : '\n'
+          db.each_active_tag_name { |name| STDOUT << name << sep }
+          return
+        end
         tags = db.all_tags
         if json_mode
           puts tags.map { |t| {"name" => t.name, "count" => t.count} }.to_json
-          return
-        end
-        if names_only
-          sep = null_sep ? '\0' : '\n'
-          tags.each { |t| STDOUT.print(t.name); STDOUT.print(sep) }
           return
         end
         if tags.empty?

@@ -164,6 +164,19 @@ class Doma::Database
     ).map { |row| TagSummary.new(row[0], row[1]) }
   end
 
+  # Completion needs active names, not counts. Stop at the first live
+  # association for each tag and walk the name index in output order.
+  private ACTIVE_TAG = <<-SQL
+    EXISTS (SELECT 1 FROM directory_tags dt
+            WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+    SQL
+
+  def each_active_tag_name(&)
+    @db.query_each("SELECT t.name FROM tags t WHERE #{ACTIVE_TAG} ORDER BY t.name") do |row|
+      yield row.read(String)
+    end
+  end
+
   # Returns just the tag names — used by the Suggester to build "did
   # you mean …?" hints without round-tripping through TagSummary.
   def tag_names : Array(String)
