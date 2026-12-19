@@ -59,16 +59,14 @@ module Doma
       Yaml
     end
 
-    # `portable` makes the snapshot survive a different machine or user:
-    # paths under the home directory are written `~/…` (which import has
-    # always accepted) and git repos carry their `origin` URL.
-    def build(db : Doma::Database, portable : Bool = false) : Snapshot
-      entries = [] of Snapshot::Entry
+    private def each_entry(db : Doma::Database, &)
+      current = nil
       db.each_snapshot_row do |(path, basename, tag, expires_at)|
-        entry = entries.last?
+        entry = current
         unless entry && entry.path == path
+          yield entry if entry
           entry = Snapshot::Entry.new(path, [] of String, basename)
-          entries << entry
+          current = entry
         end
         next unless tag
         entry.tags << tag
@@ -76,6 +74,15 @@ module Doma
           (entry.expirations ||= {} of String => Int64)[tag] = expires_at
         end
       end
+      current.try { |entry| yield entry }
+    end
+
+    # `portable` makes the snapshot survive a different machine or user:
+    # paths under the home directory are written `~/…` (which import has
+    # always accepted) and git repos carry their `origin` URL.
+    def build(db : Doma::Database, portable : Bool = false) : Snapshot
+      entries = [] of Snapshot::Entry
+      each_entry(db) { |entry| entries << entry }
 
       # Finish the read before running any potentially slow git probes.
       if portable
@@ -90,13 +97,26 @@ module Doma
     end
 
     def write(db : Doma::Database, format : Format, io : IO, portable : Bool = false)
-      snapshot = build(db, portable)
       case format
       in Format::Json
-        snapshot.to_json(io)
+        if portable
+          build(db, portable).to_json(io)
+        else
+          # Keep only the current directory while reading one SQLite
+          # snapshot. Use the same entry serializer as portable exports.
+          JSON.build(io) do |json|
+            json.object do
+              json.field "version", Snapshot::SCHEMA_VERSION
+              json.field "generated_at", Time.utc.to_unix
+              json.field "entries" do
+                json.array { each_entry(db) { |entry| entry.to_json(json) } }
+              end
+            end
+          end
+        end
         io << '\n'
       in Format::Yaml
-        snapshot.to_yaml(io)
+        build(db, portable).to_yaml(io)
       end
     end
   end
