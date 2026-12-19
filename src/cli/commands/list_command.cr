@@ -151,9 +151,10 @@ module Doma::CLI
         (tag_in + tag_ex).each { |pattern| Doma::TagGlob.validate!(pattern) }
         filter = Filter.new(tag_in, tag_ex, query.try(&.unicode_normalize(:nfc).downcase))
         dynamic = !set_in.empty? || !set_ex.empty?
-        if paths_only && !group_by_tag && !dynamic && filter.literal_path_filter?
-          written = false
-          sep = null_sep ? '\0' : '\n'
+        stream = !group_by_tag && !dynamic && !pick_mode
+        sep = null_sep ? '\0' : '\n'
+        written = false
+        if paths_only && stream && filter.literal_path_filter?
           db.each_path(tag_in.first?, by, include_expired) do |path|
             STDOUT << path << sep
             written = true
@@ -163,7 +164,7 @@ module Doma::CLI
         end
 
         now = Time.utc.to_unix
-        if json_mode && !group_by_tag && !dynamic
+        if json_mode && stream
           JSON.build(STDOUT) do |json|
             json.array do
               db.each_listing(tag_in.first?, by) do |row|
@@ -182,6 +183,9 @@ module Doma::CLI
         count_hidden = !include_expired && !json_mode && !pick_mode && !Doma::Logger.quiet?
         hidden_by_id = {} of Int64 => Int32
         hidden = 0_i64
+        missing = 0
+        count_missing = !check_existence && !Doma::Logger.quiet?
+        color = stream && !paths_only && Doma::Logger.color_enabled?
         db.each_listing(tag_in.first?, by) do |row|
           entry = include_expired ? row : row.active_at(now)
           if count_hidden && (expired = row.tags.size - entry.tags.size) > 0
@@ -191,8 +195,31 @@ module Doma::CLI
               hidden += expired
             end
           end
-          entries << entry if filter.matches?(entry)
+          next unless filter.matches?(entry)
+          unless stream
+            entries << entry
+            next
+          end
+
+          written = true
+          if paths_only
+            STDOUT << entry.path << sep
+          else
+            puts render_row(entry, check_existence, color)
+            missing += 1 if count_missing && gone?(entry.path)
+          end
         end
+
+        if stream
+          if !written
+            report_empty(db, tags, excludes, query, hidden)
+          elsif !paths_only
+            print_ttl_footer(hidden)
+            print_missing_footer(missing)
+          end
+          return
+        end
+
         entries = SweepArgs.apply_sets(entries, set_in, set_ex)
         hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
 
@@ -286,19 +313,16 @@ module Doma::CLI
 
       print_ttl_footer(hidden)
 
-      # Mirror the TTL footer for missing paths: when --check wasn't
-      # passed, count entries whose path is gone and surface the flag
-      # that would mark them. Without this, dead paths look identical
-      # to live ones in the default listing — the user only finds out
-      # after `cd` fails. Counting walks `entries` we already have, so
-      # no extra DB round trip.
+      # Count once per directory even if it appeared in multiple groups.
       unless check_existence || Doma::Logger.quiet?
-        gone = entries.count { |e| gone?(e.path) }
-        if gone > 0
-          noun = gone == 1 ? "path is" : "paths are"
-          STDERR.puts "  #{gone} #{noun} missing — pass --check to mark, or `doma prune --gone` to drop"
-        end
+        print_missing_footer(entries.count { |e| gone?(e.path) })
       end
+    end
+
+    private def print_missing_footer(gone : Int32)
+      return if gone.zero?
+      noun = gone == 1 ? "path is" : "paths are"
+      STDERR.puts "  #{gone} #{noun} missing — pass --check to mark, or `doma prune --gone` to drop"
     end
 
     # Footer: when expired rows were filtered out, surface the count
@@ -480,7 +504,7 @@ module Doma::CLI
       shown = Doma::TUI::Text.sanitize(e.path)
       path_str = color ? shown.colorize(:cyan).to_s : shown
       ttl_map = e.expirations
-      tags_str = e.tags.map { |t| Doma::TagRenderer.render(t, ttl_map.try(&.[t]?), color) }.join(' ')
+      tags_str = e.tags.join(' ') { |t| Doma::TagRenderer.render(t, ttl_map.try(&.[t]?), color) }
       marker = ""
       if check_existence && gone?(e.path)
         marker = color ? " #{"[gone]".colorize(:red)}" : " [gone]"
