@@ -57,8 +57,10 @@ module Doma::CLI
                     sort : Doma::Database::SortBy, jobs : Int32? = nil) : Array(Doma::Entry)
       includes, set_in = split_sets(includes)
       excludes, set_ex = split_sets(excludes)
-      entries = db.directories(includes.first?, sort: sort)
-        .select { |e| Doma::TagGlob.satisfy?(e.tags, includes, excludes) }
+      entries = [] of Doma::Entry
+      db.each_directory(includes.first?, sort: sort) do |entry|
+        entries << entry if Doma::TagGlob.satisfy?(entry.tags, includes, excludes)
+      end
       apply_sets(entries, set_in, set_ex, jobs)
     end
 

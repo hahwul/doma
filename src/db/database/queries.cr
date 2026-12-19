@@ -230,7 +230,11 @@ class Doma::Database
   # honors the flag end-to-end.
   def search(query : String, *, tag : String? = nil, sort : SortBy = SortBy::Path, include_expired : Bool = false) : Array(Entry)
     q = query.unicode_normalize(:nfc).downcase
-    directories(tag, sort: sort, include_expired: include_expired).select!(&.matches_query?(q))
+    matches = [] of Entry
+    each_directory(tag, sort: sort, include_expired: include_expired) do |entry|
+      matches << entry if entry.matches_query?(q)
+    end
+    matches
   end
 
   # Include lapsed deadlines when inspecting or trashing a directory.

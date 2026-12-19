@@ -129,7 +129,7 @@ module Doma::CLI
       raise Doma::ValidationError.new("tag is required") if tags.empty?
 
       targets = Doma::Database.open do |db|
-        matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs).uniq!(&.path)
+        matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs)
         if matches.empty?
           raise Doma::NotFoundError.new(
             "no directories tagged #{SweepArgs.phrase(tags, excludes)}",

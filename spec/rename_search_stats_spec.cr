@@ -345,3 +345,18 @@ describe "Database#stats" do
     end
   end
 end
+
+describe "directory filtering" do
+  it "yields each path once for overlapping matches with mixed deadlines" do
+    with_temp_db do |db|
+      db.add("/x/one", ["work/a", "work/b", "misc"], validate_path: false)
+      db.add("/x/two", ["work/c"], validate_path: false, expires_at: 1_i64)
+      db.add("/x/two", ["misc"], validate_path: false)
+
+      db.directories("work/*").map(&.tags).should eq([["misc", "work/a", "work/b"]])
+      db.search("MISC", tag: "work/*").map(&.path).should eq(["/x/one"])
+      db.search("MISC", tag: "work/*", include_expired: true).map(&.path).should eq(["/x/one", "/x/two"])
+      Doma::CLI::SweepArgs.select(db, ["work/*"], ["work/b"], Doma::Database::SortBy::Path).should be_empty
+    end
+  end
+end
