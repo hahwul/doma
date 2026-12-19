@@ -114,15 +114,24 @@ class Doma::Database
   # and deadlines even when another shell re-tags a directory mid-read.
   # Filter on the join so untagged and fully expired paths survive.
   def each_snapshot_row(&)
+    # The path order keeps each directory contiguous. Decode its strings
+    # just once, even if it carries many tags.
+    previous_id = nil
+    path = basename = ""
     @db.query_each(<<-SQL, Time.utc.to_unix) do |row|
-      SELECT d.path, d.basename, t.name, dt.expires_at
+      SELECT d.id, t.name, dt.expires_at, d.path, d.basename
       FROM directories d
       LEFT JOIN directory_tags dt ON dt.directory_id = d.id
         AND (dt.expires_at IS NULL OR dt.expires_at > ?)
       LEFT JOIN tags t ON t.id = dt.tag_id
       ORDER BY d.path, t.name
       SQL
-      yield row.read(String, String, String?, Int64?)
+      id, tag, expiry = row.read(Int64, String?, Int64?)
+      if id != previous_id
+        path, basename = row.read(String, String)
+        previous_id = id
+      end
+      yield({path, basename, tag, expiry})
     end
   end
 
