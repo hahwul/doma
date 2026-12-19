@@ -132,27 +132,27 @@ class Doma::Database
   # directory's (sanitized) basename — what `--auto-tag` produces. They
   # alias one path rather than group a set, so overview listings hide them.
   def name_tags : Set(String)
-    @db.query_all(
-      <<-SQL, as: {String, String}
-        SELECT t.name, MIN(d.basename)
-        FROM tags t
-        INNER JOIN directory_tags dt ON dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
-        INNER JOIN directories d ON d.id = dt.directory_id
-        GROUP BY t.id
-        HAVING COUNT(*) = 1
-        SQL
-    ).select { |name, base| Validator.sanitize_tag(base) == name }.map(&.[0]).to_set
+    names = Set(String).new
+    each_tag_summary(check_name: true) { |tag, is_name| names << tag.name if is_name }
+    names
   end
 
-  def each_tag_summary(&)
+  # Group by the unique name in output order. Only singletons need a
+  # directory lookup, and only when hiding basename aliases. In that
+  # branch dt.directory_id is unambiguous (one active association).
+  def each_tag_summary(*, check_name : Bool = false, &)
+    basename = check_name ? "CASE WHEN COUNT(dt.directory_id) = 1 THEN " \
+                            "(SELECT basename FROM directories WHERE id = dt.directory_id) END" : "NULL"
     @db.query_each(<<-SQL) do |row|
-      SELECT t.name, COUNT(*) AS cnt
+      SELECT t.name, COUNT(dt.directory_id) AS cnt, #{basename}
       FROM tags t
-      INNER JOIN directory_tags dt ON dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
-      GROUP BY t.id
+      LEFT JOIN directory_tags dt ON dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
+      GROUP BY t.name
+      HAVING cnt > 0
       ORDER BY t.name
       SQL
-      yield TagSummary.new(row.read(String), row.read(Int64))
+      name, count, base = row.read(String, Int64, String?)
+      yield TagSummary.new(name, count), !base.nil? && Validator.sanitize_tag(base) == name
     end
   end
 

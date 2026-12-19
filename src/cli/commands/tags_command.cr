@@ -75,28 +75,26 @@ module Doma::CLI
           puts
           return
         end
-        tags = db.all_tags
-        if tags.empty?
+        # Only the tree needs to retain the visible summaries.
+        tags = [] of Doma::Database::TagSummary
+        hidden = 0
+        any = false
+        db.each_tag_summary(check_name: !show_all) do |tag, is_name|
+          any = true
+          if is_name
+            hidden += 1
+          elsif tree_mode
+            tags << tag
+          else
+            puts "#{tag.name}\t#{tag.count}"
+          end
+        end
+        unless any
           STDERR.puts "no tags registered"
           return
         end
 
-        # The machine forms above keep every tag (completion reads
-        # --names); the human views drop name tags, which alias a single
-        # path and crowd out the tags that actually group directories.
-        hidden = 0
-        unless show_all
-          names = db.name_tags
-          shown = tags.reject { |t| names.includes?(t.name) }
-          hidden = tags.size - shown.size
-          tags = shown
-        end
-
-        if tree_mode
-          render_tree(tags)
-        else
-          tags.each { |t| puts "#{t.name}\t#{t.count}" }
-        end
+        render_tree(tags) if tree_mode
         if hidden > 0 && !Doma::Logger.quiet?
           STDERR.puts "(#{hidden} name #{hidden == 1 ? "tag" : "tags"} hidden: one directory each, same as its basename; --all shows them)"
         end
