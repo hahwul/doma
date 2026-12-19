@@ -44,6 +44,10 @@ class Doma::Database
     "JOIN tags t ON t.id = dt.tag_id WHERE t.name #{op} ?#{expiry})"
   end
 
+  def each_path(tag : String?, sort : SortBy, include_expired : Bool, &)
+    each_path(tag ? [tag] : [] of String, [] of String, sort, include_expired) { |path| yield path }
+  end
+
   # The directory/tag pair is unique, so matching N distinct includes
   # requires N live associations. Exclusions reject any match. The
   # non-null directory_id makes NOT IN safe even for untagged paths.

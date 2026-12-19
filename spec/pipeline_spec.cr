@@ -94,10 +94,16 @@ describe "literal path filters" do
       db.add("/p/d", ["blue", "red"], validate_path: false)
       db.bump_used_safe("/p/d")
 
-      args = %w[list -t red,blue,red -x skip,other --by recent -0]
+      args = ["list", "-t", "red,blue,red", "-x", "skip,other", "--by", "recent", "-0"]
       run_doma(home, args).should eq("/p/d\0/p/a\0")
       run_doma(home, args + ["--include-expired"]).should eq("/p/d\0")
       run_doma(home, %w[list -x skip --paths]).should eq("/p/a\n/p/c\n/p/d\n")
+      preview = ["-q", "run", "red", "-t", "blue", "-x", "skip", "--dry-run", "--", "false"]
+      run_doma(home, preview).should eq("/p/a\n/p/d\n")
+
+      # A selector over the portable SQLite bind limit uses the reader.
+      many = Array.new(Doma::Sql::MAX_BINDS) { |i| "other#{i}" }
+      run_doma(home, ["list", "-t", "blue", "-x", many.join(','), "--paths"]).should eq("/p/a\n/p/b\n/p/d\n")
     end
   end
 end

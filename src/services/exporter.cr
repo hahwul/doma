@@ -109,7 +109,7 @@ module Doma
               json.field "version", Snapshot::SCHEMA_VERSION
               json.field "generated_at", Time.utc.to_unix
               json.field "entries" do
-                json.array { each_entry(db) { |entry| entry.to_json(json) } }
+                json.array { each_entry(db, &.to_json(json)) }
               end
             end
           end

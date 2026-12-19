@@ -553,7 +553,8 @@ describe Doma::Exporter do
       io = IO::Memory.new
       Doma::Exporter.write(db, Doma::Exporter::Format::Json, io)
       actual = JSON.parse(io.to_s).as_h
-      actual.delete("generated_at").not_nil!.as_i64.should be > 0
+      actual["generated_at"].as_i64.should be > 0
+      actual.delete("generated_at")
       expected = JSON.parse(snapshot.to_json).as_h
       expected.delete("generated_at")
       actual.should eq(expected)
