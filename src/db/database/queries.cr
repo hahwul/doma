@@ -44,16 +44,24 @@ class Doma::Database
     "JOIN tags t ON t.id = dt.tag_id WHERE t.name #{op} ?#{expiry})"
   end
 
-  # For path pipelines with at most one literal tag, skip tag hydration.
-  def each_path(tag : String?, sort : SortBy, include_expired : Bool, &)
-    scope = if tag
-              expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
-              "JOIN directory_tags dt ON dt.directory_id = d.id " \
-              "JOIN tags t ON t.id = dt.tag_id WHERE t.name = ?#{expiry}"
-            else
-              ""
-            end
-    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}", args: tag ? [tag] : nil) do |row|
+  # The directory/tag pair is unique, so matching N distinct includes
+  # requires N live associations. Exclusions reject any match. The
+  # non-null directory_id makes NOT IN safe even for untagged paths.
+  def each_path(includes : Array(String), excludes : Array(String), sort : SortBy, include_expired : Bool, &)
+    tags = includes.uniq
+    expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+    predicates = [] of String
+    unless tags.empty?
+      group = tags.size == 1 ? "" : " GROUP BY dt.directory_id HAVING COUNT(*) = #{tags.size}"
+      predicates << "d.id IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
+                    "WHERE t.name IN (#{Sql.placeholders_for(tags.size)})#{expiry}#{group})"
+    end
+    unless excludes.empty?
+      predicates << "d.id NOT IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
+                    "WHERE t.name IN (#{Sql.placeholders_for(excludes.size)})#{expiry})"
+    end
+    scope = predicates.empty? ? "" : "WHERE #{predicates.join(" AND ")}"
+    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}", args: tags + excludes) do |row|
       yield row.read(String)
     end
   end

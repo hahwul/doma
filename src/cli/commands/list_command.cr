@@ -33,10 +33,6 @@ module Doma::CLI
         term = query
         (!term || entry.matches_query?(term)) && Doma::TagGlob.satisfy?(entry.tags, includes, excludes)
       end
-
-      def literal_path_filter? : Bool
-        query.nil? && excludes.empty? && (includes.empty? || (includes.size == 1 && !Doma::TagGlob.pattern?(includes.first)))
-      end
     end
 
     def run(args : Array(String))
@@ -154,8 +150,8 @@ module Doma::CLI
         stream = !group_by_tag && !dynamic && !pick_mode
         sep = null_sep ? '\0' : '\n'
         written = false
-        if paths_only && stream && filter.literal_path_filter?
-          db.each_path(tag_in.first?, by, include_expired) do |path|
+        if paths_only && stream && !query && SweepArgs.literal_paths?(tag_in, tag_ex)
+          db.each_path(tag_in, tag_ex, by, include_expired) do |path|
             STDOUT << path << sep
             written = true
           end

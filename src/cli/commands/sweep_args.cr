@@ -49,6 +49,14 @@ module Doma::CLI
       "@behind" => ->(s : Doma::GitStatus::Status) { s.behind > 0 },
     }
 
+    # Only exact tags can be answered entirely by the path projection.
+    # The regular reader handles strict globs, dynamic sets and requests
+    # larger than SQLite's portable bind budget.
+    def self.literal_paths?(includes : Array(String), excludes : Array(String)) : Bool
+      includes.size + excludes.size <= Doma::Sql::MAX_BINDS &&
+        {includes, excludes}.all? { |tags| tags.none? { |t| t.starts_with?('@') || Doma::TagGlob.pattern?(t) } }
+    end
+
     # Entries carrying a match for every include and none for any exclude.
     # The first tag include (if any) narrows the SQL read; TagGlob then
     # applies the strict shell-glob rules to every pattern, and `@sets`
