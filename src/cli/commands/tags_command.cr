@@ -61,11 +61,21 @@ module Doma::CLI
           db.each_active_tag_name { |name| STDOUT << name << sep }
           return
         end
-        tags = db.all_tags
         if json_mode
-          puts tags.map { |t| {"name" => t.name, "count" => t.count} }.to_json
+          JSON.build(STDOUT) do |json|
+            json.array do
+              db.each_tag_summary do |tag|
+                json.object do
+                  json.field "name", tag.name
+                  json.field "count", tag.count
+                end
+              end
+            end
+          end
+          puts
           return
         end
+        tags = db.all_tags
         if tags.empty?
           STDERR.puts "no tags registered"
           return

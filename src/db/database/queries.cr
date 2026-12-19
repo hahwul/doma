@@ -144,24 +144,22 @@ class Doma::Database
     ).select { |name, base| Validator.sanitize_tag(base) == name }.map(&.[0]).to_set
   end
 
+  def each_tag_summary(&)
+    @db.query_each(<<-SQL) do |row|
+      SELECT t.name, COUNT(*) AS cnt
+      FROM tags t
+      INNER JOIN directory_tags dt ON dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
+      GROUP BY t.id
+      ORDER BY t.name
+      SQL
+      yield TagSummary.new(row.read(String), row.read(Int64))
+    end
+  end
+
   def all_tags : Array(TagSummary)
-    # Only active (non-expired) associations count toward a tag's total,
-    # and a tag whose associations have all expired drops out entirely —
-    # matching what `list -t` already does. Putting
-    # NOT_EXPIRED_DT on the JOIN (not WHERE) keeps the LEFT JOIN shape so
-    # a fully-expired tag yields cnt = 0, which `HAVING` then filters.
-    # Without this, `tags`/`tags --json`/`tags --names` listed phantom
-    # tags that `list -t <tag>` could never resolve to a directory.
-    @db.query_all(
-      <<-SQL, as: {String, Int64}
-        SELECT t.name, COUNT(dt.directory_id) AS cnt
-        FROM tags t
-        LEFT JOIN directory_tags dt ON dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
-        GROUP BY t.id
-        HAVING cnt > 0
-        ORDER BY t.name
-        SQL
-    ).map { |row| TagSummary.new(row[0], row[1]) }
+    tags = [] of TagSummary
+    each_tag_summary { |tag| tags << tag }
+    tags
   end
 
   # Completion needs active names, not counts. Stop at the first live
