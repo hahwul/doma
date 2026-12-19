@@ -15,46 +15,33 @@ class Doma::Database
     @db.scalar("SELECT EXISTS(SELECT 1 FROM directories)").as(Int64).zero?
   end
 
-  # Two query shapes (with/without tag filter), both joining tags via a
-  # correlated subquery + GROUP_CONCAT so each Entry comes back fully
-  # hydrated in one round trip. Same pattern as `search()` — keeping
-  # them consistent means future tweaks (sort orders, additional
-  # columns) only need to land in one place.
   def directories(tag : String? = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false) : Array(Entry)
-    order = order_clause(sort)
+    entries = [] of Entry
+    each_directory(tag, sort: sort, include_expired: include_expired) { |entry| entries << entry }
+    entries
+  end
+
+  # Narrow to unique directory ids before collecting their tags. A glob
+  # matching several tags must only hydrate each directory once.
+  def each_directory(tag : String? = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false, &)
     tag_select = include_expired ? TAGS_GROUP_CONCAT_ALL : TAGS_GROUP_CONCAT_ACTIVE
+    scope = directory_scope(tag, include_expired)
+    @db.query_each(<<-SQL, args: tag ? [tag] : nil) do |row|
+      SELECT #{ENTRY_COLUMNS}, #{tag_select}
+      FROM directories d
+      #{scope}
+      #{order_clause(sort)}
+      SQL
+      yield build_entry(row.read(*ENTRY_ROW))
+    end
+  end
 
-    rows = if tag
-             # GLOB (shell-style `*`/`?`) over LIKE so `_`/`%`, valid
-             # in tag names, needn't be escaped.
-             op = Doma::TagGlob.pattern?(tag) ? "GLOB" : "="
-             # The expired-row filter on the JOIN is what hides
-             # paths whose `crystal` tag has expired. With
-             # include_expired=true we drop it so an operator can
-             # audit the full set.
-             expired_pred = include_expired ? "1=1" : NOT_EXPIRED_DT
-             @db.query_all(
-               <<-SQL, tag, as: ENTRY_ROW
-                 SELECT DISTINCT #{ENTRY_COLUMNS}, #{tag_select}
-                 FROM directories d
-                 INNER JOIN directory_tags dt ON dt.directory_id = d.id
-                 INNER JOIN tags t ON t.id = dt.tag_id
-                 WHERE t.name #{op} ?
-                   AND #{expired_pred}
-                 #{order}
-                 SQL
-             )
-           else
-             @db.query_all(
-               <<-SQL, as: ENTRY_ROW
-                 SELECT #{ENTRY_COLUMNS}, #{tag_select}
-                 FROM directories d
-                 #{order}
-                 SQL
-             )
-           end
-
-    rows.map { |row| build_entry(row) }
+  private def directory_scope(tag : String?, include_expired : Bool) : String
+    return "" unless tag
+    op = TagGlob.pattern?(tag) ? "GLOB" : "="
+    expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+    "WHERE d.id IN (SELECT dt.directory_id FROM directory_tags dt " \
+    "JOIN tags t ON t.id = dt.tag_id WHERE t.name #{op} ?#{expiry})"
   end
 
   # For path pipelines with at most one literal tag, skip tag hydration.
@@ -75,13 +62,7 @@ class Doma::Database
   # the expiry footer from the same snapshot. IN prevents duplicate rows
   # when a glob matches more than one tag on the same directory.
   def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, &)
-    scope = if tag
-              op = TagGlob.pattern?(tag) ? "GLOB" : "="
-              "WHERE d.id IN (SELECT f.directory_id FROM directory_tags f " \
-              "JOIN tags ft ON ft.id = f.tag_id WHERE ft.name #{op} ?)"
-            else
-              ""
-            end
+    scope = directory_scope(tag, include_expired: true)
     each_tagged_entry(@db, scope, tag ? [tag] : nil, order_clause(sort)) { |entry| yield entry }
   end
 
@@ -348,7 +329,7 @@ class Doma::Database
 
   private def build_entry(row : EntryRow) : Entry
     id, short_id, path, basename, created_at, last_used_at, joined = row
-    tags = joined ? joined.split('\u001f').reject(&.empty?) : [] of String
+    tags = joined ? joined.split('\u001f', remove_empty: true) : [] of String
     Entry.new(id, short_id, path, basename, tags, created_at, last_used_at)
   end
 end
