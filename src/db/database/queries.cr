@@ -44,14 +44,29 @@ class Doma::Database
     "JOIN tags t ON t.id = dt.tag_id WHERE t.name #{op} ?#{expiry})"
   end
 
+  # A single exact tag cannot duplicate paths. Join it directly to
+  # avoid building a temporary ID set for this common pipeline.
   def each_path(tag : String?, sort : SortBy, include_expired : Bool, &)
-    each_path(tag ? [tag] : [] of String, [] of String, sort, include_expired) { |path| yield path }
+    scope = if tag
+              expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+              "JOIN directory_tags dt ON dt.directory_id = d.id " \
+              "JOIN tags t ON t.id = dt.tag_id WHERE t.name = ?#{expiry}"
+            else
+              ""
+            end
+    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}", args: tag ? [tag] : nil) do |row|
+      yield row.read(String)
+    end
   end
 
   # The directory/tag pair is unique, so matching N distinct includes
   # requires N live associations. Exclusions reject any match. The
   # non-null directory_id makes NOT IN safe even for untagged paths.
   def each_path(includes : Array(String), excludes : Array(String), sort : SortBy, include_expired : Bool, &)
+    if excludes.empty? && includes.size <= 1
+      return each_path(includes.first?, sort, include_expired) { |path| yield path }
+    end
+
     tags = includes.uniq
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
     predicates = [] of String
