@@ -77,7 +77,8 @@ module Doma::CLI
       end
 
       if json_mode
-        puts entries.to_json
+        entries.to_json(STDOUT)
+        puts
         return
       end
 
@@ -163,30 +164,31 @@ module Doma::CLI
         end
       end
 
-      # Pre-count so we can both (a) skip the prompt entirely on an empty
-      # trash and (b) phrase the prompt with a real number ("Purge 4
-      # entries?" reads less abstract than "Purge everything?").
-      cutoff = older.try { |age| Time.utc.to_unix - age }
-      targets = Doma::Trash.entries(prune: false).select { |e| cutoff.nil? || e.deleted_at < cutoff }
-      pending = targets.size
-
-      if pending == 0
-        if json_mode
-          puts %({"purged":0})
-        else
-          Doma::Logger.info "nothing to purge"
-        end
-        return
+      scope_phrase = older.nil? ? "" : " (older than threshold)"
+      removed = if Doma::Runtime.assume_yes?
+                  Doma::Trash.purge_recoverable!(older)
+                else
+                  confirm_purge(older, scope_phrase, json_mode)
+                end
+      if json_mode
+        puts %({"purged":#{removed}})
+      elsif removed == 0
+        Doma::Logger.info "nothing to purge"
+      else
+        Doma::Logger.success "purged #{removed} trash entr#{removed == 1 ? "y" : "ies"}#{scope_phrase}"
       end
+    end
+
+    private def confirm_purge(older : Int64?, scope_phrase : String, json_mode : Bool) : Int32
+      targets = Doma::Trash.purge_targets(older)
+      pending = targets.size
+      return 0 if pending == 0
 
       # Confirmation gate. `rm <path>` writes to the trash by default
       # (soft delete), so `trash empty` is the moment those snapshots
       # actually become unrecoverable — a quiet purge here is a UX
-      # footgun. Honors -y/--yes and DOMA_YES=1 for the scripted case;
-      # non-interactive without either is a hard refusal (see `confirm?`),
-      # matching `import --replace` and `install`.
+      # footgun. Non-interactive calls without prior consent must fail.
       noun = pending == 1 ? "entry" : "entries"
-      scope_phrase = older.nil? ? "" : " (older than threshold)"
       unless confirm?("Purge #{pending} trash #{noun}#{scope_phrase}? This cannot be undone.")
         if json_mode
           puts %({"aborted":true,"pending":#{pending}})
@@ -198,16 +200,7 @@ module Doma::CLI
 
       # Purge exactly what the prompt counted: an `rm` in another shell
       # while the prompt waits must stay recoverable.
-      removed = Doma::Trash.empty!(only: targets)
-      if json_mode
-        puts %({"purged":#{removed}})
-      else
-        if removed == 0
-          Doma::Logger.info "nothing to purge"
-        else
-          Doma::Logger.success "purged #{removed} trash entr#{removed == 1 ? "y" : "ies"}#{scope_phrase}"
-        end
-      end
+      Doma::Trash.empty!(only: targets)
     end
 
     private def reject_stray!(stray : Array(String))
@@ -215,15 +208,7 @@ module Doma::CLI
       raise Doma::ValidationError.new("unexpected argument '#{stray.first}'")
     end
 
-    # Yes/no prompt with the standard escape hatches. `-y` / `--yes` /
-    # `DOMA_YES=1` short-circuits to true. A non-TTY session without
-    # either is a hard "no" rather than an auto-yes — we can't actually
-    # ask, and this purge is unrecoverable, so silently assuming consent
-    # would turn a stray non-interactive invocation (cron, a pipe, a
-    # wrapper script) into permanent data loss. Same rule as `import
-    # --replace` and `install`: an unattended run must opt in with -y.
     private def confirm?(question : String) : Bool
-      return true if Doma::Runtime.assume_yes?
       unless STDIN.tty? && STDOUT.tty?
         Doma::Logger.error "trash empty requires --yes (or DOMA_YES=1) when stdin is not a TTY"
         return false
