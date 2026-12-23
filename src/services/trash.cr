@@ -76,7 +76,7 @@ module Doma
     def remove!(db : Doma::Database, candidates : Array(Doma::Entry), *, missing_only : Bool = false, prune : Bool = true)
       return candidates if candidates.empty?
       with_lock do
-        recoverable_entries(prune: true) if prune
+        prune_expired! if prune
         previous = Journal.current(db)
         begin
           removed = db.remove_selected!(candidates, missing_only: missing_only) do |selected, cnn|
@@ -84,7 +84,7 @@ module Doma
             append do |io, size, separator|
               Journal.new(previous, offset: size).prepare(cnn)
               io << '\n' if separator
-              selected.each { |info| io.puts snapshot(info, now).to_json }
+              selected.each { |info| write_entry(io, snapshot(info, now)) }
             end
           end
         rescue ex
@@ -100,10 +100,10 @@ module Doma
       additions = entry.is_a?(Entry) ? [entry] : entry
       return if additions.empty?
       with_lock do
-        recoverable_entries(prune: true) if prune
+        prune_expired! if prune
         append do |io, _, separator|
           io << '\n' if separator
-          additions.each { |addition| io.puts addition.to_json }
+          additions.each { |addition| write_entry(io, addition) }
         end
       end
     end
@@ -118,44 +118,53 @@ module Doma
       end
     end
 
-    # All currently-recoverable entries (newest first). Lazy-prunes
-    # anything older than the retention window so the file doesn't grow
-    # unbounded — done here, on `empty`, and on `add!` so housekeeping
-    # is never a separate user step.
+    # Sort outside the lock. A stable descending sort after reversal
+    # puts later appends first when several deletions share a second.
     def entries(*, prune : Bool = true) : Array(Entry)
-      with_lock(read_only: !prune) do
-        # Newest first. `deleted_at` has 1-second granularity, so two
-        # deletions in the same second tie; the file is written
-        # chronologically, so reversing first and relying on `sort_by!`
-        # being stable puts the later append (the more recent deletion)
-        # first — "undo the latest" (bare `trash restore`) depends on it.
-        recoverable_entries(prune).reverse.sort_by! { |e| -e.deleted_at }
+      kept = with_lock(read_only: !prune) do
+        cutoff = Time.utc.to_unix - DEFAULT_RETENTION_SECONDS
+        expired = false
+        result = [] of Entry
+        each_entry do |entry|
+          if entry.deleted_at >= cutoff
+            result << entry
+          else
+            expired = true
+          end
+        end
+        rewrite!(result) if prune && expired
+        result
       end
+      kept.reverse!.sort! { |a, b| b.deleted_at <=> a.deleted_at }
     end
 
-    # Most-recent trash entry for a canonical path, or nil if there
-    # isn't one. The same path can land in trash repeatedly (rm → add →
-    # rm), so we return the freshest snapshot — that's what `info`
-    # surfaces to the user as "in trash". `entries` is already
-    # newest-first by `deleted_at`, so a `find` here picks the right one.
     def find_by_path(path : String) : Entry?
-      entries(prune: false).find { |e| e.path == path }
+      latest = nil
+      each_recoverable do |entry|
+        next unless entry.path == path
+        # The file can be out of order. On ties the last append wins.
+        next if (previous = latest) && previous.deleted_at > entry.deleted_at
+        latest = entry
+      end
+      latest
     end
 
-    # Resolve a short_id (full or unique prefix) to a trash entry. The
-    # CLI mirrors `rm`/`trash restore`'s prefix resolution so the same
-    # 7-char id works across the suite.
     def find_by_short_id(prefix : String) : Entry?
-      hits = entries(prune: false).select(&.short_id.starts_with?(prefix))
-      case hits.size
-      when 0 then nil
-      when 1 then hits.first
-      else
-        list = hits.map(&.short_id).join(", ")
-        raise Doma::ValidationError.new(
-          "short_id prefix '#{prefix}' is ambiguous (matches: #{list})"
-        )
+      match = nil
+      hits = [] of Tuple(Int64, String)
+      each_recoverable do |entry|
+        next unless entry.short_id.starts_with?(prefix)
+        match = entry
+        hits << {entry.deleted_at, entry.short_id}
       end
+      return match if hits.size <= 1
+
+      # An ambiguous prefix needs only the IDs in listing order.
+      hits.reverse!.sort! { |a, b| b[0] <=> a[0] }
+      list = hits.join(", ", &.[1])
+      raise Doma::ValidationError.new(
+        "short_id prefix '#{prefix}' is ambiguous (matches: #{list})"
+      )
     end
 
     # Restore a trashed entry back into the database. Returns true when
@@ -212,33 +221,41 @@ module Doma
       end
     end
 
-    # Permanently drop trashed entries, optionally only those older than
-    # `older_seconds`, or exactly the `only` set (what the user was shown
-    # and confirmed — anything trashed after that survives). Returns the
-    # count purged.
+    # Interactive callers release the lock while prompting and later
+    # pass this exact snapshot to empty!, including duplicate records.
+    def purge_targets(older_seconds : Int64?) : Array(Entry)
+      targets = [] of Entry
+      each_recoverable(older_seconds) { |entry| targets << entry }
+      targets
+    end
+
+    # With prior consent, select and purge under a single lock. As in
+    # the prompt, only recoverable entries contribute to the count.
+    def purge_recoverable!(older_seconds : Int64?) : Int32
+      with_lock { remove_by_age!(recoverable_window(older_seconds)) }
+    end
+
     def empty!(*, older_seconds : Int64? = nil, only : Array(Entry)? = nil) : Int32
       with_lock do
-        raw = read_all
-        return 0 if raw.empty?
+        unless targets = only
+          before = older_seconds.try { |age| Time.utc.to_unix - age }
+          return remove_by_age!(...before)
+        end
 
-        kept, pruned =
-          if targets = only
-            # Count exact records so a later identical deletion survives.
-            remaining = targets.tally
-            raw.partition do |e|
-              count = remaining[e]? || 0
-              remaining[e] = count - 1 if count > 0
-              count == 0
-            end
-          elsif cutoff_age = older_seconds
-            cutoff = Time.utc.to_unix - cutoff_age
-            raw.partition { |e| e.deleted_at >= cutoff }
+        remaining = targets.tally
+        kept = [] of Entry
+        removed = 0
+        each_entry do |entry|
+          count = remaining[entry]? || 0
+          if count > 0
+            remaining[entry] = count - 1
+            removed += 1
           else
-            {[] of Entry, raw}
+            kept << entry
           end
-
-        rewrite!(kept)
-        pruned.size
+        end
+        rewrite!(kept) if removed > 0
+        removed
       end
     end
 
@@ -277,34 +294,76 @@ module Doma
     # Internals
     # ------------------------------------------------------------------
 
-    private def recoverable_entries(prune : Bool) : Array(Entry)
-      raw = read_all
+    private def recoverable_window(older_seconds : Int64?)
+      now = Time.utc.to_unix
+      (now - DEFAULT_RETENTION_SECONDS)...older_seconds.try { |age| now - age }
+    end
+
+    private def each_recoverable(older_seconds : Int64? = nil, &)
+      with_lock(read_only: true) do
+        window = recoverable_window(older_seconds)
+        each_entry { |entry| yield entry if window.includes?(entry.deleted_at) }
+      end
+    end
+
+    private def prune_expired!
       cutoff = Time.utc.to_unix - DEFAULT_RETENTION_SECONDS
-      kept = raw.select { |e| e.deleted_at >= cutoff }
-      rewrite!(kept) if prune && kept.size != raw.size
-      kept
+      remove_by_age!(...cutoff)
     end
 
     private def read_all : Array(Entry)
+      entries = [] of Entry
+      each_entry { |entry| entries << entry }
+      entries
+    end
+
+    # Caller holds the trash lock. Keep parser errors separate from
+    # errors in the consumer, especially during an atomic rewrite.
+    private def each_entry(&)
       path = file_path
-      return [] of Entry unless File.exists?(path)
-      out = [] of Entry
+      return unless File.exists?(path)
       File.each_line(path) do |line|
         next if line.strip.empty?
-        # A truncated or hand-edited line shouldn't take down the whole
-        # trash — skip and continue. We can't usefully complain to the
-        # user mid-`rm`, so drop the malformed row with only a debug
-        # note. (Note the next lazy prune rewrites the file from the
-        # parsed set, which erases the bad line permanently — the debug
-        # line is the one trace it leaves.)
-        begin
-          out << Entry.from_json(line)
+        entry = begin
+          Entry.from_json(line)
         rescue JSON::Error
           Doma::Logger.debug "trash: skipping malformed line in #{path}"
           next
         end
+        yield entry, line
       end
-      out
+    end
+
+    # Count first so a no-op never writes and a full purge just unlinks.
+    # Only a partial purge needs a second pass. Keep the same cutoffs and
+    # lock across both passes, copying surviving JSONL records verbatim.
+    private def remove_by_age!(window : Range) : Int32
+      removed = 0
+      kept = false
+      each_entry do |entry|
+        if window.includes?(entry.deleted_at)
+          removed += 1
+        else
+          kept = true
+        end
+      end
+      return 0 if removed == 0
+
+      if kept
+        AtomicFile.write(file_path) do |io|
+          each_entry do |entry, line|
+            io.puts line unless window.includes?(entry.deleted_at)
+          end
+        end
+      else
+        File.delete?(file_path)
+      end
+      removed
+    end
+
+    private def write_entry(io : IO, entry : Entry)
+      entry.to_json(io)
+      io.puts
     end
 
     private def rewrite!(entries : Array(Entry))
@@ -317,7 +376,7 @@ module Doma
       end
       Doma::Config.ensure_home!
       AtomicFile.write(path) do |io|
-        entries.each { |e| io.puts e.to_json }
+        entries.each { |e| write_entry(io, e) }
       end
     end
 

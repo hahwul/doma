@@ -114,6 +114,51 @@ def check_short_write(binary, env, home):
         assert conn.execute("SELECT 1 FROM directories WHERE path=?", (str(path),)).fetchone()
 
 
+def check_partial_purge(binary, env, home):
+    # A failed copy of the survivors must leave the original file intact.
+    now = int(time.time())
+    recent = dict(deleted_at=now, short_id="abc0001", path="/recent",
+                  basename="recent", last_used_at=0, tags=["work"], expirations={})
+    old = dict(recent, deleted_at=now - 7200, path="/older", short_id="abc0002")
+    survivor = json.dumps(recent) + "\n"
+    data = json.dumps(old) + "\n" + survivor * 1200
+    trash = home / "trash.jsonl"
+    trash.write_text(data)
+    cmd = [binary, "trash", "empty", "--older", "1h", "--json", "-y"]
+    result = subprocess.run(cmd, env=env, capture_output=True, timeout=10,
+                            preexec_fn=limit_writes)
+    assert result.returncode == 5, result.stderr
+    assert trash.read_text() == data
+    assert not list(home.glob(".doma-*.tmp"))
+    result = subprocess.run(cmd, env=env, capture_output=True, check=True, timeout=10)
+    assert json.loads(result.stdout) == {"purged": 1}
+    assert trash.read_text() == survivor * 1200
+
+
+def check_trash_memory(binary, env, home):
+    trash = home / "trash.jsonl"
+    now = int(time.time())
+    size = 100_000
+    with trash.open("w") as records:
+        for i in range(size):
+            print(json.dumps(dict(deleted_at=now - i, short_id=f"{i:07x}",
+                                  path=f"/bench/{i}", basename=str(i), last_used_at=0,
+                                  tags=["work"], expirations={})), file=records)
+    for query in ("/bench/42", "000002a"):
+        result = subprocess.run([binary, "info", query, "--json"], env=env,
+                                capture_output=True, timeout=15)
+        assert result.returncode == 3 and b"trash restore 000002a" in result.stdout, result
+    # Appending a snapshot also scans the existing file for expired rows.
+    subprocess.run([binary, "rm", home / "repo-02", "-y"], env=env, check=True,
+                   stdout=subprocess.DEVNULL, timeout=15)
+    result = subprocess.run([binary, "trash", "empty", "--json", "-y"], env=env,
+                            check=True, capture_output=True, timeout=15)
+    assert json.loads(result.stdout) == {"purged": size + 1}
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
+    print(f"Peak child RSS through scans of 100k trash records: {peak:.1f} MiB")
+    assert peak < 64, "trash scan retained the entire file in memory"
+
+
 def check_purge(binary, env, home):
     timings = []
     for size in (8000, 32000):
@@ -145,4 +190,6 @@ if __name__ == "__main__":
         check_runs(binary, env, home)
         check_kill(binary, env, home)
         check_short_write(binary, env, home)
+        check_partial_purge(binary, env, home)
+        check_trash_memory(binary, env, home)
         check_purge(binary, env, home)
