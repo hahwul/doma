@@ -87,17 +87,18 @@ module Doma::CLI
         )
       end
 
-      entries, all_tags = Doma::Database.open do |db|
-        {SweepArgs.select(db, tags, other_excludes, Doma::Database::SortBy::Path, jobs), db.tag_names}
+      entries = Doma::Database.open do |db|
+        SweepArgs.select(db, tags, other_excludes, Doma::Database::SortBy::Path, jobs)
       end
 
       states = probe_all(entries, jobs)
       states.reject! { |s| probe_excludes.any? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } }
       if states.empty?
         if filtered
+          hint = Doma::Database.open { |db| SweepArgs.miss_hint(tags, db.tag_names) } unless tags.empty?
           raise Doma::NotFoundError.new(
             tags.empty? ? "nothing left after excluding #{SweepArgs.excluded(excludes)}" : "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
-            hint: SweepArgs.miss_hint(tags, all_tags)
+            hint: hint
           )
         else
           # Keep `--json` parseable, like `list --json` on an empty db.
@@ -107,7 +108,7 @@ module Doma::CLI
       end
 
       # A gone path or non-repo probes as NON_GIT, which is in none of them.
-      states = states.select { |s| probe_sets.all? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } }
+      states.select! { |s| probe_sets.all? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } } unless probe_sets.empty?
       # Commit age is a second git call, so only for the rows that survived.
       # (`jobs` is captured by the option block, so it needs a local to narrow.)
       j = jobs
