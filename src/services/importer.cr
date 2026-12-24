@@ -140,7 +140,7 @@ module Doma
           # Register the path once, even for an untagged directory. A
           # snapshot from another machine may point to an absent path.
           now = Time.utc.to_unix
-          directory_id, existed = db.upsert_directory_tx(cnn, abs, now)
+          directory_id, existed = db.register_directory_tx(cnn, abs, now)
           db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge) { |tag| ttls[tag] }
           existed ? (updated += 1) : (added += 1)
           if (remote = entry.remote.presence) && absent?(abs)

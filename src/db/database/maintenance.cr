@@ -123,10 +123,11 @@ class Doma::Database
     removed
   end
 
-  # Probe the tag_id index once per tag and stop on the first binding.
+  # tag_id is NOT NULL. Without DISTINCT SQLite can use its index
+  # directly, or build the lookup once on older unindexed databases.
   private def cleanup_orphans_tx(cnn : DB::Connection)
     cnn.exec(
-      "DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM directory_tags dt WHERE dt.tag_id = tags.id)"
+      "DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM directory_tags)"
     )
   end
 end

@@ -27,15 +27,19 @@ class Doma::Database
     abs = validate_path ? Validator.path!(path) : Validator.canonicalize(path)
     clean_tags = Validator.tags!(tags)
     now = Time.utc.to_unix
-    directory_id, _ = upsert_directory_tx(cnn, abs, now)
+    directory_id = upsert_directory_tx(cnn, abs, now)
     attach_tags_tx(cnn, directory_id, clean_tags, now) { expires_at }
     directory_id
   end
 
   # The caller has canonicalized the path and validated every tag.
+  def upsert_directory_tx(cnn : DB::Connection, abs : String, now : Int64) : Int64
+    register_directory_tx(cnn, abs, now).first
+  end
+
   # BEGIN IMMEDIATE protects this lookup through insertion. Return the
   # prior membership too so import can count duplicates in one pass.
-  def upsert_directory_tx(cnn : DB::Connection, abs : String, now : Int64) : {Int64, Bool}
+  def register_directory_tx(cnn : DB::Connection, abs : String, now : Int64) : {Int64, Bool}
     basename = File.basename(abs)
     if existing = cnn.query_one?("SELECT id, basename FROM directories WHERE path = ?", abs, as: {Int64, String})
       id, stored = existing
@@ -48,6 +52,8 @@ class Doma::Database
       "INSERT INTO directories (path, basename, short_id, created_at) VALUES (?, ?, ?, ?)",
       abs, basename, short_id, now
     )
+    # An ignored insert leaves last_insert_id pointing at an unrelated row.
+    raise ConflictError.new("could not register #{abs}") unless result.rows_affected == 1
     {result.last_insert_id, false}
   end
 

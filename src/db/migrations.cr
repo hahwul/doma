@@ -163,7 +163,8 @@ module Doma
         ids = cnn.query_all("SELECT id FROM directories WHERE short_id IS NULL LIMIT 512", as: Int64)
         break if ids.empty?
         ids.each do |id|
-          cnn.exec("UPDATE directories SET short_id = ? WHERE id = ?", generate_short_id(cnn), id)
+          result = cnn.exec("UPDATE directories SET short_id = ? WHERE id = ?", generate_short_id(cnn), id)
+          raise Doma::Error.new("could not assign short ID to directory #{id}") unless result.rows_affected == 1
         end
       end
     end

@@ -47,6 +47,15 @@ describe "Batched SQLite operations" do
     end
   end
 
+  it "never uses a stale insert ID when a trigger ignores registration" do
+    with_temp_db do |db|
+      db.add("/batch/first", ["original"], validate_path: false)
+      db.db.exec("CREATE TRIGGER skip_insert BEFORE INSERT ON directories BEGIN SELECT RAISE(IGNORE); END")
+      expect_raises(Doma::ConflictError) { db.add("/batch/second", ["extra"], validate_path: false) }
+      db.directories.map(&.tags).should eq([["original"]])
+    end
+  end
+
   it "skips unchanged associations but still resets a deadline to permanent" do
     with_temp_db do |db|
       path = "/batch/existing"

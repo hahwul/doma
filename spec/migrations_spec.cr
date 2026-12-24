@@ -163,6 +163,21 @@ describe Doma::Migrations do
   end
 
   describe "from v2 → v3" do
+    it "rolls back instead of retrying an ignored ID update forever" do
+      with_temp_path do |path|
+        seed_v2_db(path)
+        DB.open("sqlite3://#{path}") do |raw|
+          raw.exec("CREATE TRIGGER skip_id BEFORE UPDATE ON directories BEGIN SELECT RAISE(IGNORE); END")
+        end
+        expect_raises(Doma::Error, /could not assign short ID/) { Doma::Database.open(path).close }
+        DB.open("sqlite3://#{path}") do |raw|
+          raw.scalar("PRAGMA user_version").should eq(2)
+          raw.exec("DROP TRIGGER skip_id")
+        end
+        Doma::Database.open(path) { |db| db.directories.size.should eq(1) }
+      end
+    end
+
     it "backfills multiple batches without skipping or duplicating IDs" do
       with_temp_path do |path|
         seed_v2_db(path)
