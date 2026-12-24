@@ -26,7 +26,14 @@ module Doma
 
     # Produce an IN-list or a multi-row VALUES tail.
     def placeholders_for(n : Int, group : String = "?") : String
-      Array.new(n, group).join(",")
+      raise ArgumentError.new("negative placeholder count") if n < 0
+      return group if n == 1
+      String.build do |io|
+        n.times do |index|
+          io << ',' unless index.zero?
+          io << group
+        end
+      end
     end
   end
 end
