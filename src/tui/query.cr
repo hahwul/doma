@@ -86,20 +86,21 @@ module Doma
         # ownership of the buffer only when a match survives.
         positions = [] of Int32
 
+        needs_sort = false
         entries.each do |entry|
           next unless TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
           next unless id_satisfy?(entry, parsed)
 
           positions.clear
           if result = score_entry(entry, patterns, positions)
+            needs_sort = true if !scored.empty? && result.score > scored.last.score
             scored << result
             positions = [] of Int32
           end
         end
 
-        # With only gates every score is zero. Otherwise sort stably in
-        # place so equal scores keep their incoming recency order.
-        scored.sort! { |a, b| b.score <=> a.score } unless patterns.empty?
+        # Ties and already ranked rows keep the incoming recency order.
+        scored.sort! { |a, b| b.score <=> a.score } if needs_sort
         scored
       end
 
