@@ -350,6 +350,7 @@ module Doma
         # NFC, like Query.filter, so highlight positions line up.
         path = Text.sanitize(scored.entry.path.unicode_normalize(:nfc))
         positions = scored.positions
+        highlight = 0
         col = x
         index = 0
         path.each_char do |ch|
@@ -358,8 +359,8 @@ module Doma
             @termisu.set_cell(col, y, '…', fg: Termisu::Color.bright_black, attr: base) if col < limit
             break
           end
-          matched = positions.includes?(index)
-          if matched
+          if positions[highlight]? == index
+            highlight += 1
             fg = selected ? Termisu::Color.white : Termisu::Color.bright_yellow
             attr = base | Termisu::Attribute::Bold
           else
