@@ -56,7 +56,7 @@ class Doma::Database
 
   # A single exact tag cannot duplicate paths. Join it directly to
   # avoid building a temporary ID set for this common pipeline.
-  def each_path(tag : String?, sort : SortBy, include_expired : Bool, &)
+  def each_path(tag : String?, sort : SortBy, include_expired : Bool, *, first_only : Bool = false, &)
     if tag && TagGlob.pattern?(tag)
       return each_glob_path(tag, sort, include_expired) { |path| yield path }
     end
@@ -67,7 +67,8 @@ class Doma::Database
             else
               ""
             end
-    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}", args: tag ? [tag] : nil) do |row|
+    limit = first_only ? " LIMIT 1" : ""
+    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}#{limit}", args: tag ? [tag] : nil) do |row|
       yield row.read(String)
     end
   end
@@ -110,9 +111,9 @@ class Doma::Database
   # The directory/tag pair is unique, so matching N distinct includes
   # requires N live associations. Exclusions reject any match. The
   # non-null directory_id makes NOT IN safe even for untagged paths.
-  def each_path(includes : Array(String), excludes : Array(String), sort : SortBy, include_expired : Bool, &)
+  def each_path(includes : Array(String), excludes : Array(String), sort : SortBy, include_expired : Bool, *, first_only : Bool = false, &)
     if excludes.empty? && includes.size <= 1
-      return each_path(includes.first?, sort, include_expired) { |path| yield path }
+      return each_path(includes.first?, sort, include_expired, first_only: first_only) { |path| yield path }
     end
 
     tags = includes.uniq
@@ -128,7 +129,8 @@ class Doma::Database
                     "WHERE t.name IN (#{Sql.placeholders_for(excludes.size)})#{expiry})"
     end
     scope = predicates.empty? ? "" : "WHERE #{predicates.join(" AND ")}"
-    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}", args: tags + excludes) do |row|
+    limit = first_only ? " LIMIT 1" : ""
+    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}#{limit}", args: tags + excludes) do |row|
       yield row.read(String)
     end
   end

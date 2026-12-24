@@ -159,10 +159,11 @@ module Doma::CLI
           if mode.first? || (mode.auto? && !STDIN.tty?)
             first = nil
             count = 0
-            each_pick_path(db, filter, pick_query, by, include_expired) do |path|
+            first_only = mode.first? && Doma::Logger.quiet?
+            each_pick_path(db, filter, pick_query, by, include_expired, first_only) do |path|
               first ||= path
               count += 1
-              break if mode.first? && Doma::Logger.quiet?
+              break if first_only
             end
             if chosen = first
               return emit_noninteractive(db, chosen, count, tags, mode.first?)
@@ -376,9 +377,9 @@ module Doma::CLI
       false
     end
 
-    private def each_pick_path(db, filter, pick_query, by, include_expired, &)
+    private def each_pick_path(db, filter, pick_query, by, include_expired, first_only, &)
       if !filter.query && !pick_query && SweepArgs.project_paths?(filter.includes, filter.excludes)
-        return db.each_path(filter.includes, filter.excludes, by, include_expired) { |path| yield path }
+        return db.each_path(filter.includes, filter.excludes, by, include_expired, first_only: first_only) { |path| yield path }
       end
 
       # Keep the distinction between an empty selector and a secondary
