@@ -130,7 +130,7 @@ class Doma::Database
         ).rows_affected
         result = RemoveTagsResult::Removed if deleted > 0
       end
-      cleanup_orphans_tx(cnn)
+      cleanup_orphans_tx(cnn) if result.removed?
     end
     result
   end
@@ -141,7 +141,7 @@ class Doma::Database
     @db.transaction do |tx|
       cnn = tx.connection
       affected = cnn.exec("DELETE FROM directories WHERE path = ?", abs).rows_affected
-      cleanup_orphans_tx(cnn)
+      cleanup_orphans_tx(cnn) if affected > 0
     end
     affected > 0
   end
@@ -190,7 +190,7 @@ class Doma::Database
           new_abs, File.basename(new_abs), old_id
         )
       end
-      cleanup_orphans_tx(cnn)
+      # A move retains every association, including on a merge.
     end
     result
   end

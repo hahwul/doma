@@ -119,7 +119,7 @@ class Doma::Database
       result = cnn.exec("DELETE FROM directories WHERE id IN (#{placeholders})", args: batch)
       removed += result.rows_affected.to_i
     end
-    cleanup_orphans_tx(cnn)
+    cleanup_orphans_tx(cnn) if removed > 0
     removed
   end
 
