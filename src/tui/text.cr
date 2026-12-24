@@ -33,16 +33,14 @@ module Doma
       # The longest suffix of `text` that fits in `room` columns, so the end
       # being typed (and the cursor after it) stays visible.
       def tail_fit(text : String, room : Int) : String
-        chars = text.chars
-        col = 0
-        i = chars.size
-        while i > 0
-          w = char_width(chars[i - 1])
-          break if col + w > room
-          col += w
-          i -= 1
+        reader = Char::Reader.new(text, text.bytesize)
+        start = text.bytesize
+        while char = reader.previous_char?
+          room -= char_width(char)
+          break if room < 0
+          start = reader.pos
         end
-        chars[i..].join
+        start.zero? ? text : text.byte_slice(start..)
       end
 
       # Strip ANSI control bytes before text reaches the terminal. Paths come
