@@ -18,14 +18,14 @@ class Doma::Database
   # cheap variant is roughly 2× faster, and the saved work scales
   # linearly with tag fanout.
   def dead_paths : Array(Entry)
-    rows = @db.query_all(
-      "SELECT id, short_id, path, basename FROM directories",
-      as: {Int64, String, String, String}
-    )
-    rows.compact_map do |row|
-      id, short_id, path, basename = row
-      Entry.new(id, short_id, path, basename, [] of String) if missing_directory?(path)
+    missing = [] of Entry
+    @db.query_each("SELECT path, id, short_id, basename FROM directories") do |row|
+      path = row.read(String)
+      next unless missing_directory?(path)
+      id, short_id, basename = row.read(Int64, String, String)
+      missing << Entry.new(id, short_id, path, basename, [] of String)
     end
+    missing
   end
 
   # (path, tag) pair that was pruned. Surfaced by `prune --expired` so
