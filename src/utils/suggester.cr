@@ -10,15 +10,27 @@ module Doma
 
     def suggest(input : String, candidates : Enumerable(String)) : String?
       return if input.empty?
-      max_distance = case input.size
+      length = input.size
+      max_distance = case length
                      when 0..3 then 1
                      when 4..6 then 2
                      else           3
                      end
 
-      # Sorted so ties resolve lexicographically (Finder keeps the first
-      # best match) rather than leaking DB row order into the hint.
-      Levenshtein.find(input, candidates.sort, max_distance)
+      # A length gap alone can rule out most candidates. Track the
+      # lexicographic tie-breaker without sorting or copying the catalog.
+      best = nil
+      candidates.each do |candidate|
+        next if (candidate.size - length).abs > max_distance
+        distance = Levenshtein.distance(input, candidate)
+        next if distance > max_distance
+        return candidate if distance.zero?
+        prior = best
+        next if distance == max_distance && prior && prior <= candidate
+        best = candidate
+        max_distance = distance
+      end
+      best
     end
 
     # Convenience wrapper that returns the rendered hint string ready to
