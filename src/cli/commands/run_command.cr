@@ -131,7 +131,7 @@ module Doma::CLI
       targets = Doma::Database.open do |db|
         # A preview needs paths and the exact count, but no environment
         # variables. A single glob also has a path projection.
-        if dry_run && {tags, excludes}.all? { |names| names.none?(&.starts_with?('@')) }
+        if dry_run && tags.none?(&.starts_with?('@')) && excludes.none?(&.starts_with?('@'))
           (tags + excludes).each { |pattern| Doma::TagGlob.validate!(pattern) }
           return preview_json(db, tags, excludes) if json_mode
           paths = [] of String
