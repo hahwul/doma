@@ -194,9 +194,9 @@ module Doma::CLI
         if json_mode && stream
           JSON.build(STDOUT) do |json|
             json.array do
-              db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
-                next unless failed.matches?(row.path)
-                entry = include_expired ? row : row.active_at(now)
+              cutoff = include_expired ? nil : now
+              db.each_listing(tag_in.first?, by, paths: failed.scope, active_at: cutoff) do |entry|
+                next unless failed.matches?(entry.path)
                 write_row(json, entry, check_existence) if filter.matches?(entry)
               end
             end

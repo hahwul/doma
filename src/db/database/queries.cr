@@ -145,20 +145,26 @@ class Doma::Database
   # Include lapsed tags so the caller can derive both the visible rows and
   # the expiry footer from the same snapshot. IN prevents duplicate rows
   # when a glob matches more than one tag on the same directory.
-  def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, &)
+  def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, active_at : Int64? = nil, &)
+    # Leave a bind for the cutoff even with a full retry set.
     scope, args = directory_scope(tag, true, paths)
-    each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry }
+    if active_at && args.size == Sql::MAX_BINDS
+      return each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry.active_at(active_at) }
+    end
+    each_tagged_entry(@db, scope, args, order_clause(sort), active_at) { |entry| yield entry }
   end
 
   # Read the directory columns just once per group. The two LEFT JOINs
   # preserve untagged paths. The same reader runs inside the deletion
   # transaction to capture the exact tags and TTLs sent to the trash.
-  private def each_tagged_entry(source, scope, args, order, &)
+  private def each_tagged_entry(source, scope, args, order, active_at : Int64? = nil, &)
     current = nil
-    source.query_each(<<-SQL, args: args) do |row|
+    expiry = active_at ? " AND (dt.expires_at IS NULL OR dt.expires_at > ?)" : ""
+    bindings = active_at ? [active_at] + args : args
+    source.query_each(<<-SQL, args: bindings) do |row|
       SELECT d.id, t.name, dt.expires_at, d.short_id, d.path, d.basename, d.created_at, d.last_used_at
       FROM directories d
-      LEFT JOIN directory_tags dt ON dt.directory_id = d.id
+      LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry}
       LEFT JOIN tags t ON t.id = dt.tag_id
       #{scope}
       #{order}, t.name
