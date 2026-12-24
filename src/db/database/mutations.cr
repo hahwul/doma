@@ -126,7 +126,12 @@ class Doma::Database
   end
 
   def remove_tags(path : String, tags : Array(String)) : RemoveTagsResult
-    abs = row_path(path)
+    remove_tags_at(row_path(path), tags)
+  end
+
+  # The CLI already resolved the stored path. Record only requested
+  # bindings, under the same writer lock that protects the deletion.
+  def remove_tags_at(abs : String, tags : Array(String), *, report : Set(String)? = nil) : RemoveTagsResult
     result = RemoveTagsResult::NotRegistered
     @db.transaction do |tx|
       cnn = tx.connection
@@ -136,12 +141,23 @@ class Doma::Database
 
       Sql.each_batch(tags, fixed: 1) do |batch|
         placeholders = Sql.placeholders_for(batch.size)
+        if report && batch.size > 1
+          cnn.query_each(<<-SQL, directory_id, args: batch) do |row|
+            SELECT name FROM tags WHERE id IN (
+              SELECT tag_id FROM directory_tags WHERE directory_id = ?
+            ) AND name IN (#{placeholders})
+            SQL
+            report << row.read(String)
+          end
+        end
         deleted = cnn.exec(
           "DELETE FROM directory_tags WHERE directory_id = ? " \
           "AND tag_id IN (SELECT id FROM tags WHERE name IN (#{placeholders}))",
           directory_id, args: batch
         ).rows_affected
-        result = RemoveTagsResult::Removed if deleted > 0
+        next if deleted.zero?
+        report << batch.first if report && batch.size == 1
+        result = RemoveTagsResult::Removed
       end
       cleanup_orphans_tx(cnn) if result.removed?
     end

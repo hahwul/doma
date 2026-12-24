@@ -95,12 +95,13 @@ module Doma::CLI
               Doma::Logger.detail(not_registered_hint(db, raw))
             end
           else
-            on_path = db.find_entry(abs).try(&.tags) || [] of String
-            case db.remove_tags(path, cleaned_tags)
+            on_path = Set(String).new unless Doma::Logger.quiet?
+            case db.remove_tags_at(abs, cleaned_tags, report: on_path)
             in Doma::Database::RemoveTagsResult::Removed
-              absent = cleaned_tags - on_path
+              next unless on_path
+              removed_tags, absent = cleaned_tags.partition { |tag| on_path.includes?(tag) }
               note = absent.empty? ? "" : "; not on path: #{absent.join(", ")}"
-              Doma::Logger.success "untagged #{abs} (#{(cleaned_tags & on_path).join(", ")}#{note})"
+              Doma::Logger.success "untagged #{abs} (#{removed_tags.join(", ")}#{note})"
             in Doma::Database::RemoveTagsResult::NoMatch
               # None of the requested tags were on this path. Treat like
               # `not registered`: nothing was actually changed, so exit
