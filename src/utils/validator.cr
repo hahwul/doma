@@ -68,6 +68,8 @@ module Doma
     # tag can be produced.
     def sanitize_tag(raw : String) : String?
       return if raw.empty?
+      # A valid basename needs no substitutions or truncation.
+      return raw if raw.matches?(TAG_PATTERN) && !raw.ends_with?('/') && !raw.includes?("//")
       cleaned = raw.gsub(/[^A-Za-z0-9_.\-+:\/]/, "")
       cleaned = cleaned.lstrip("._-+:/")
       # Collapse doubled slashes so a derived name never yields an empty
