@@ -132,6 +132,7 @@ module Doma::CLI
         # A preview needs paths and the exact count, but no environment
         # variables. Keep the full selector for globs and dynamic sets.
         if dry_run && SweepArgs.literal_paths?(tags, excludes)
+          return preview_json(db, tags, excludes) if json_mode
           paths = [] of String
           db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) { |path| paths << path }
           no_targets!(db, tags, excludes) if paths.empty?
@@ -241,6 +242,22 @@ module Doma::CLI
         "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
         hint: SweepArgs.miss_hint(tags, db.tag_names)
       )
+    end
+
+    # Delay the opening bracket until a match exists. A miss must still
+    # leave stdout empty and report the normal selector error.
+    private def preview_json(db : Doma::Database, tags : Array(String), excludes : Array(String))
+      JSON.build(STDOUT) do |json|
+        started = false
+        db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) do |path|
+          json.start_array unless started
+          started = true
+          {path: path, dry_run: true}.to_json(json)
+        end
+        no_targets!(db, tags, excludes) unless started
+        json.end_array
+      end
+      puts
     end
 
     private def preview(paths : Array(String), tags : Array(String), excludes : Array(String), cmd_args : Array(String), json_mode : Bool)
