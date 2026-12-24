@@ -5,7 +5,7 @@ weight = 5
 +++
 
 ```bash
-doma status [<tag>]
+doma status [<tag>] [-t TAG]... [--any-tag TAGS] [-x TAG]... [--branch NAME] [--dirty] [--jobs N] [--json]
 ```
 
 `status` reports the branch, commits ahead of or behind upstream, changed paths, stash entries, and last commit age for each matching Git repository.
@@ -20,7 +20,18 @@ $ doma status work
 4 repos · 1 dirty · 1 ahead · 1 gone
 ```
 
-With no tag, doma checks every registered directory. Pass a tag as a positional argument or with `-t` to narrow the list. Globs follow the same rules as `run` and `list`, as in `doma status 'work/*'`.
+With no filters, doma checks every registered directory. Use one positional tag or glob such as `doma status 'work/*'`. Add `-t` to require more tags.
+
+## Filter by branch and tags
+
+```bash
+doma status --branch main
+doma status work --any-tag rust,web -x archived --branch main --dirty
+```
+
+The first command shows only worktrees on the exact branch `main`. The second narrows the report to dirty work projects tagged `rust` or `web`, excluding archived projects. See [Choosing directories](../filters/) for the full set of filters.
+
+For scripts, `doma status --branch main --json` returns `[]` if no worktree is on `main`. If a tag filter such as `--any-tag rust,web` matches no registered directory, doma exits 3 before applying the branch filter.
 
 ## What each column means
 

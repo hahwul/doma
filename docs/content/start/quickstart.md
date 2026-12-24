@@ -64,4 +64,5 @@ doma mark spike
 
 - [Shell integration](../shell-integration/) — enable `doma cd` in your shell
 - [Tagging directories](../../usage/tagging/) — auto-tags, git remote derivation, glob filters
+- [Choosing directories](../../usage/filters/) — combine tag and branch filters, save failures and export matching directories
 - [Pipelines](../../usage/pipelines/) — use doma with `xargs` and `jq`

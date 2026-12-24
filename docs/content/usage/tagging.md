@@ -1,7 +1,7 @@
 +++
 title = "Tagging directories"
 description = "Add tags to directories, derive them automatically from basename or git remote, and manage them as your collection grows."
-weight = 1
+weight = 0
 +++
 
 ## Basics

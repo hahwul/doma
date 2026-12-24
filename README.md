@@ -15,6 +15,7 @@
 <p align="center">
   <a href="#installation">Installation</a> •
   <a href="#shell-integration">Shell integration</a> •
+  <a href="#choosing-directories">Choosing directories</a> •
   <a href="#pipelines">Pipelines</a> •
   <a href="#ai-agents">AI agents</a> •
   <a href="#contributing">Contributing</a> •
@@ -65,7 +66,7 @@ It is not a frecency jumper: doma never adds a directory on its own, and a direc
 ### Pipelines & scripting
 - `list -t TAG --paths` — newline-separated paths for `while read` / `xargs`
 - `list -t TAG -0` — NUL-separated for `xargs -0`, safe for paths with spaces
-- `list --json`, `tags --json`, `stats --json`, `status --json`, `run --json`, `info --json`, `export --json|--yaml`
+- `list --json`, `tags --json`, `stats --json`, `status --json`, `run --json`, `pin --json`, `info --json`, `export --json|--yaml`
 - Distinct exit codes per failure class (2 validation, 3 not found, 4 conflict, 5 config, 6 import) so callers branch on status rather than error text
 - "Did you mean ..." hints (Levenshtein) for typos
 - Output stays color-free when piped; SIGPIPE-safe
@@ -144,6 +145,31 @@ Without the wrapper, the equivalent inline form works everywhere:
 ```bash
 cd "$(doma list -t crystal --pick)"
 ```
+
+## Choosing directories
+
+Preview the work projects on `main` tagged `rust` or `web`, excluding archived projects.
+
+```bash
+doma run work --any-tag rust,web -x archived --branch main --dry-run -- make test
+```
+
+Check the paths, then run the tests. A project with both tags runs once.
+
+```bash
+doma run work --any-tag rust,web -x archived --branch main -- make test
+```
+
+If any tests fail, save the failures under a new tag before another run replaces `@failed`. Export those directories with all their active tags and expiration times.
+
+```bash
+doma pin retry/tests -t @failed --ttl 1d &&
+  doma export -t retry/tests -o failures.json
+```
+
+Retry with `doma run retry/tests --branch main -- make test`. The tag remembers which directories to retry. Pass `--branch` again to check their current branch.
+
+See the [filter guide](https://doma.hahwul.com/usage/filters/) for supported options in `list`, `status`, `run`, `pin` and `export`.
 
 ## Pipelines
 

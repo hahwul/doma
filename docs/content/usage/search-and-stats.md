@@ -19,6 +19,15 @@ doma list -t crystal auth     # crystal-tagged AND containing "auth"
 
 A matching path or basename appears even if its tags have expired. Tag names match only while the tag is active by default.
 
+## Filter by tags and branch
+
+```bash
+doma list -t work --any-tag rust,web -x archived --branch main --paths
+doma list --branch main --pick
+```
+
+The first command lists work projects on `main` with the `rust` or `web` tag, excluding archived projects. The second opens the picker for worktrees on `main` when several match in an interactive terminal. See [Choosing directories](../filters/) for the difference between `-t rust,web` and `--any-tag rust,web`.
+
 ## Glob filtering on tags
 
 ```bash

@@ -17,7 +17,8 @@ weight = 1
 | `list [<query>]` | List or search directories (`--pick` to resolve to one path). |
 | `info [<path>]` | Show one entry's details (tags, TTLs, last-used). Defaults to cwd. |
 | `stats` | Top tags + recently added/used paths. |
-| `run <tag> -- <cmd>` | Run a command in every tagged directory. |
+| `run <tag> -- <cmd>` | Run a command once per matching directory. |
+| `status [<tag>]` | Check Git branches and working tree changes across matching directories. |
 | `export` | Export all or selected directories (JSON or YAML). |
 | `import <file>` | Load a snapshot (`--merge` or `--replace`). |
 | `trash <action>` | Recover from `rm` or empty the soft-delete store. |
@@ -28,7 +29,7 @@ weight = 1
 | `doctor` | Check the install (paths, config, DB). |
 | `version` / `help` | Show version / help. |
 
-Run `doma setup install` to enable `doma cd <tag>` in your shell.
+See [Choosing directories](../../usage/filters/) to compare filters across `list`, `status`, `run`, `pin` and `export`. Run `doma setup install` to enable `doma cd <tag>` in your shell.
 
 ## Global flags
 
@@ -113,6 +114,7 @@ doma list [<query>] [-t TAG]... [--any-tag TAGS] [-x TAG]... [--branch NAME] [--
 - `-t TAG`: exact tag (or glob if `*` / `?` is present). Repeat to AND.
 - `--any-tag TAGS` requires at least one listed tag. Pass one comma-separated group of literal tags, such as `--any-tag rust,web`. Combine with `-t` and `-x`. The same option works with `run` and `status`.
 - `-x TAG`, `--exclude TAG`: drop directories carrying TAG (glob ok). Repeatable.
+- `--branch NAME` keeps only Git worktrees on the exact local branch. It works on its own and with `--pick`.
 - `--by`: sort/group key.
   - `path` (default): alphabetical by path.
   - `recent` (aliases: `used`, `recency`): most-recently-used first.
@@ -146,7 +148,7 @@ doma run (<tag> | -t TAG | --any-tag TAGS)... [-x TAG]... [--branch NAME] [--fai
 
 Separate the command with `--`. Use `--fail-fast` for sequential runs. A positional tag, `-t` or `--any-tag` is required. Use `-x` to exclude directories. Both `-t` and `-x` accept repeated or comma-separated values.
 
-Use `--branch NAME` with `list`, `run`, or `status` to keep only worktrees currently on that exact Git branch. Names are case-sensitive. Detached HEADs, missing directories, and non-repositories do not match. This filter requires Git and never switches branches or fetches. Unset `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_COMMON_DIR` so Git checks each directory independently. `run` still requires a positive tag or set selector.
+Use `--branch NAME` with `list`, `run`, or `status` to keep only worktrees currently on that exact Git branch. Names are case-sensitive. Detached HEADs, missing directories, and non-repositories do not match. This filter requires Git and never switches branches or fetches. Unset `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_COMMON_DIR` so Git checks each directory independently. Before launching each command, `run` [rechecks the branch](../../usage/run/#limit-a-run-to-a-git-branch). A failed check gives that directory exit code 126 and keeps its path in `@failed`.
 
 For example, `doma run work --any-tag rust,web -x archived -- make test` runs once in each active work directory tagged rust, web or both. Pass `--any-tag` once, with literal tags only.
 
@@ -154,7 +156,7 @@ Positional tags on `run` and `status`, and the `-t` and `-x` filters on all thre
 
 - `--jobs N`: cap concurrency under `--parallel` (default: CPU count).
 - `--no-header`: Hide directory headers and success markers. Failures still appear on stderr.
-- `-n`, `--dry-run`: print the target directories without running anything.
+- `-n` or `--dry-run` prints the targets without running the command or replacing `@failed`. With `--json`, each preview row contains only `path` and `dry_run`.
 - `--json`: capture each directory's streams and emit one row per directory — `{"path", "exit_code", "stdout", "stderr", "dry_run"}` — in stable input order even under `--parallel`. Implies `--no-header`. See [Bulk run](../../usage/run/).
 
 ## `status`
@@ -163,7 +165,7 @@ Positional tags on `run` and `status`, and the `-t` and `-x` filters on all thre
 doma status [<tag> | -t TAG]... [--any-tag TAGS] [-x TAG]... [--branch NAME] [--dirty] [--jobs N] [--json]
 ```
 
-Reports each tagged directory's git working-tree state — branch, ahead/behind vs upstream, dirty-file count, stash count, and the age of the last commit. No tag scans every tracked directory; `-t` ANDs more tags and `-x` drops directories carrying a tag, as in `run`. `--dirty` shows only repos with uncommitted changes. Probes run in parallel (`--jobs` to tune; default CPU count) by shelling out to `git`; non-git and missing paths are surfaced too. See [Git status](../../usage/status/).
+Without filters, `status` reports all registered paths, including missing directories and non-repositories. Combine `-t`, `--any-tag` and `-x` as in `run`. Use `--branch NAME` to keep only matching worktrees and `--dirty` to require uncommitted changes. Git probes run in parallel, with one worker per CPU by default. Use `--jobs N` to set a limit. See [Git status](../../usage/status/).
 
 ## `export` / `import`
 
@@ -172,7 +174,7 @@ doma export [-t TAG ...] [-x TAG ...] [--json | --yaml] [--portable] [-o FILE]
 doma import <file> [--merge | --replace] [--clone] [-n | --dry-run] [-y | --yes]
 ```
 
-Use `-t` to require tags and `-x` to exclude matching directories. Export keeps all active tags on the selected directories. See [Export selected directories](../../usage/snapshots/#export-selected-directories).
+Each directory must match all `-t` patterns and none of the `-x` patterns. Both flags accept repeated or comma-separated tags and globs. Export keeps all active tags and deadlines on matching directories. If no directory matches the filters, doma exits 3 and leaves an existing `-o` file untouched. See [Export selected directories](../../usage/snapshots/#export-selected-directories).
 
 `--replace` without `--yes` requires a TTY confirmation.
 
@@ -227,11 +229,11 @@ Use the exit code to handle failures in scripts. Error messages may change betwe
 
 | Code | Means | Typical cause |
 |---|---|---|
-| 0 | Success — including an empty result set | `list -t X` matched nothing |
+| 0 | Success | `list -t X` matched nothing |
 | 1 | Generic failure | unknown flag or command; `run` had at least one directory exit non-zero |
 | 2 | Validation | invalid tag name, conflicting output flags, `add` given a non-directory |
-| 3 | Not found | `info` / `rm` on an unregistered path; `list --pick` matched nothing |
-| 4 | Conflict / ambiguous | `list --pick` matched several directories with no TTY and no `--first` |
+| 3 | Not found | Unregistered path for `info` or `rm`, or no matches for `list --pick`, `run`, `pin` or filtered `export` |
+| 4 | Conflict / ambiguous | `pin` name already exists, or `list --pick` matched several directories with no TTY and no `--first` |
 | 5 | Config | unreadable or invalid `config.yml`, bad `DOMA_*` variable |
 | 6 | Import | malformed snapshot file |
 | 130 | Cancelled | Ctrl-C in an interactive picker |

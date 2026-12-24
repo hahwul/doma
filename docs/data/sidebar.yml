@@ -18,6 +18,8 @@
       url: /usage/
     - title: Tagging directories
       url: /usage/tagging/
+    - title: Choosing directories
+      url: /usage/filters/
     - title: Navigation
       url: /usage/navigation/
     - title: TTL & marks

@@ -14,20 +14,20 @@ Based on each project's own documentation at the time of writing.
 |---|---|---|---|---|
 | Registering | CLI (`add`, `add -r`); no file to edit | `mani.yaml` you edit (`mani init` discovers repos) | CLI (`gita add`) | `.mrconfig` you edit, or `mr register` |
 | Grouping | tags; `-t` repeats to AND, `--any-tag` allows one OR group, `-x` excludes, globs | tags; boolean `--tags-expr` (and / or / not) | groups, context | by directory and config file; no tags |
-| Select by live state | yes — dynamic sets (`@dirty`, `@failed`, `@ahead`, `@behind`, `@unreleased`) | no | no (state is shown, not selectable) | a per-repo `skip` hook; a retry queue for commands that failed offline |
+| Select by live state | yes — `--branch NAME` and dynamic sets (`@dirty`, `@failed`, `@ahead`, `@behind`, `@unreleased`) | no | no (state is shown, not selectable) | a per-repo `skip` hook; a retry queue for commands that failed offline |
 | Run a command across the set | `run`, `--parallel --jobs N` | `exec`, `--parallel --forks N` | `shell`, `super` | `mr run`, `-j N` |
 | Named, reusable tasks | no, by design | yes (`tasks:`) | yes (`cmds.json`) | yes (custom commands in config) |
 | Status dashboard | `status` | no dedicated command (`exec … git status` as a table) | `gita ll` | `mr status` |
-| Machine-readable results | `--json` on `list`, `tags`, `info`, `stats`, `status`, `run` | table / markdown / html | not documented | not documented |
+| Machine-readable results | `--json` on `list`, `tags`, `info`, `stats`, `status`, `run`, `pin`, `export` | table / markdown / html | not documented | not documented |
 | Recreate the set on a new machine | `export --portable` + `import --clone` | `mani sync` | `gita freeze` + `gita clone -f` | `mr checkout`, `mr bootstrap` |
 | Directories that aren't git repos | yes | yes (path-only projects) | git only | other VCSs (svn, hg, …) |
-| Expiring labels | TTL tags, `mark` | no | no | no |
+| Expiring labels | TTL tags, `mark`, `pin` | no | no | no |
 | Interactive UI | finder for jumping / picking | `mani tui` | no | no |
 | Runtime | single static binary | single binary | Python 3 | Perl script |
 
 ### Where the others are stronger
 
-- **Shared configuration.** Teams can commit `mani.yaml` or `.mrconfig` to share a workspace definition. doma stores its directory list in a local SQLite database. Use `export --portable` and `import --clone` to recreate the list on another machine.
+- **Shared configuration.** Teams can commit `mani.yaml` or `.mrconfig` to share a workspace definition. doma stores its directory list in a local SQLite database. Use [`export -t work --portable -o work.json`](../../usage/snapshots/#export-selected-directories) and `import work.json --clone` to recreate just the work projects on another machine.
 - **Named tasks.** All three let you define a command once and call it by name. With doma, pass the command to `run`. Keep reusable tasks in a shell script, `justfile`, or `Makefile`.
 - **Tag expressions.** mani supports nested boolean expressions. doma combines repeated `-t` filters with one group of literal alternatives (`--any-tag`) and exclusions (`-x`).
 - **Other version control systems.** myrepos drives svn, mercurial, and more. doma's `status` and its git-derived sets only understand git (its `run` works on any directory).
@@ -36,8 +36,8 @@ Based on each project's own documentation at the time of writing.
 
 - **No file to maintain.** A directory joins a set the moment you `doma add . -t work`. There is no manifest to open, and `add -r ~/Projects --project-tag` labels a whole tree by project type.
 - **Selecting by state.** `doma run @failed -- make test` runs tests in directories that failed the previous run. `doma run work -t @dirty -- git stash` stashes changes only in repositories tagged `work` that have uncommitted changes.
-- **Scripting.** `list`, `tags`, `info`, `stats`, `status`, and `run` support `--json`. Scripts and [coding agents](../../ai/) can handle errors using [exit codes](../../reference/commands/#exit-codes). Some destructive commands require explicit confirmation in unattended sessions.
-- **Labels that expire.** `doma mark spike` tags the current directory for a week; `--ttl` sets any lifetime. Useful for "the three repos I'm touching for this migration".
+- **Scripting.** `list`, `tags`, `info`, `stats`, `status`, `run`, `pin` and `export` support `--json`. Scripts and [coding agents](../../ai/) can handle errors using [exit codes](../../reference/commands/#exit-codes). Some destructive commands require explicit confirmation in unattended sessions.
+- **Labels that expire.** `doma mark spike` tags the current directory for a week. [`doma pin retry/build -t @failed --ttl 1d`](../../usage/ttl-and-marks/#save-a-selection-with-pin) saves the last run's failures for a day.
 - **Any directory.** You can tag a directory, navigate to it, and run commands in it even if it has no Git repository.
 
 ### Which one
