@@ -15,7 +15,7 @@ module Doma
     end
 
     # Bookkeeping must never fail the sweep it records.
-    def save(failed : Array(String)) : Nil
+    def save(failed : Array(String) | Set(String)) : Nil
       Config.ensure_home!
       AtomicFile.write(path) { |file| failed.to_json(file) }
     rescue ex
@@ -23,8 +23,7 @@ module Doma
     end
 
     def failed : Array(String)
-      return [] of String unless File.exists?(path)
-      Array(String).from_json(File.read(path))
+      File.open(path) { |file| Array(String).from_json(file) }
     rescue
       [] of String
     end
