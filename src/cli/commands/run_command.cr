@@ -134,8 +134,14 @@ module Doma::CLI
         if dry_run && SweepArgs.project_paths?(tags, excludes)
           return preview_json(db, tags, excludes) if json_mode
           paths = [] of String
-          db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) { |path| paths << path }
-          no_targets!(db, tags, excludes) if paths.empty?
+          quiet = Doma::Logger.quiet?
+          matched = false
+          db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) do |path|
+            matched = true
+            quiet ? puts(path) : paths << path
+          end
+          no_targets!(db, tags, excludes) unless matched
+          return if quiet
           return preview(paths, tags, excludes, cmd_args, json_mode)
         end
         matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs)
