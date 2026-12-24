@@ -138,10 +138,9 @@ module Doma::CLI
     # and short IDs whose resolution can depend on an earlier deletion.
     private def trash_batch(db : Database, paths : Array(String))
       return if paths.size < 2 || paths.uniq.size != paths.size
-      candidates = paths.map do |path|
-        return unless path.starts_with?('/')
-        db.removal_target(path) || return
-      end
+      return unless paths.all?(&.starts_with?('/'))
+      candidates = db.removal_targets(paths)
+      return unless candidates
       Trash.remove!(db, candidates).to_h { |entry| {entry.path, entry} }
     end
 

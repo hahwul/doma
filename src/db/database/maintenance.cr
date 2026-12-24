@@ -111,6 +111,22 @@ class Doma::Database
     end
   end
 
+  # Batch exact lookups without changing argument order. A miss makes
+  # the CLI fall back to individual alias and short ID resolution.
+  def removal_targets(paths : Array(String)) : Array(RemovalTarget)?
+    candidates = [] of RemovalTarget
+    Sql.each_batch(paths) do |batch|
+      by_path = {} of String => RemovalTarget
+      @db.query_each("SELECT id, path, short_id FROM directories WHERE path IN (#{Sql.placeholders_for(batch.size)})", args: batch) do |row|
+        id, path, short_id = row.read(Int64, String, String)
+        by_path[path] = RemovalTarget.new(id, path, short_id)
+      end
+      return unless by_path.size == batch.size
+      batch.each { |path| candidates << by_path[path] }
+    end
+    candidates
+  end
+
   # Permanent removal needs the same identity and disk rechecks as
   # trash, but can skip all tag and deadline reads. Keep the original
   # order and only retain a batch of current identities at a time.
