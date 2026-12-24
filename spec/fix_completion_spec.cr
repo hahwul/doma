@@ -148,7 +148,7 @@ describe "completion fixes" do
 
   it "[#61] bash completes values of -p/-o and nothing for free-form flags" do
     pending! "binary not built" unless File.exists?(DOMA_BIN)
-    bash(["doma mark -p d/p", "doma export -o d/f", "doma run --jobs "]).should eq(["d/plain|", "d/file.json|", "|"])
+    bash(["doma mark -p d/p", "doma export -o d/f", "doma run --jobs ", "doma run work --branch "]).should eq(["d/plain|", "d/file.json|", "|", "|"])
   end
 
   it "[#79] bash stops offering run flags after --" do
@@ -205,7 +205,7 @@ describe "completion fixes" do
       "d/plain/",
       "d/file.json",
       "--expired|--gone|--hard",
-      "--dirty|--exclude|--jobs|--json|--tag",
+      "--branch|--dirty|--exclude|--jobs|--json|--tag",
       "--pick",
       "completion|init|install",
       "bash|fish|zsh",

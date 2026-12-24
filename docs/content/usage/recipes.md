@@ -13,15 +13,14 @@ doma run work --parallel -- git pull --ff-only
 
 Fetch updates in each repository, then pull in parallel. If a branch cannot fast-forward, the summary lists that repository as a failure.
 
-Use a loop if you want to pull only checkouts that are currently on `main`.
+To update only clean worktrees currently on `main`, preview the selection first.
 
 ```bash
-doma list -t work --paths | while read -r d; do
-  cd "$d" || continue
-  branch=$(git symbolic-ref --short HEAD 2>/dev/null) || continue
-  [ "$branch" = "main" ] && git pull --ff-only
-done
+doma run work --branch main -x @dirty --dry-run -- git pull --ff-only
+doma run work --branch main -x @dirty -- git pull --ff-only
 ```
+
+Each command checks the current branch again. Neither switches branches.
 
 ## Bookmark a PR's checkout for the review window
 

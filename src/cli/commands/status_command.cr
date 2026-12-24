@@ -36,13 +36,17 @@ module Doma::CLI
       dirty_only = false
       jobs : Int32? = nil
       flag_tags = [] of String
+      branch : String? = nil
       excludes = [] of String
       positional = [] of String
 
       parser = OptionParser.new do |p|
-        p.banner = "Usage: doma status [<tag> | -t TAG]... [-x TAG]... [--dirty] [--jobs N] [--json]"
+        p.banner = "Usage: doma status [<tag> | -t TAG]... [-x TAG]... [--branch NAME] [--dirty] [--jobs N] [--json]"
         p.on("-t TAG", "--tag=TAG", "Tag selector (repeatable or comma-separated; AND with the positional tag)") do |t|
           flag_tags.concat(Doma::Validator.split_tag_flag!(t))
+        end
+        p.on("--branch NAME", "Only Git worktrees currently on this exact branch") do |name|
+          branch = SweepArgs.branch!(name, branch)
         end
         p.on("-x TAG", "--exclude=TAG", "Skip directories carrying TAG (repeatable or comma-separated, glob ok)") do |t|
           excludes.concat(Doma::Validator.split_tag_flag!(t, "-x"))
@@ -109,6 +113,7 @@ module Doma::CLI
 
       # A gone path or non-repo probes as NON_GIT, which is in none of them.
       states.select! { |s| probe_sets.all? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } } unless probe_sets.empty?
+      states.select! { |s| s.status.branch == branch } if branch
       # Commit age is a second git call, so only for the rows that survived.
       # (`jobs` is captured by the option block, so it needs a local to narrow.)
       j = jobs
@@ -122,7 +127,10 @@ module Doma::CLI
       end
 
       if states.empty?
-        # Only reachable under a probe set: nothing matched was in it.
+        if branch
+          Doma::Logger.info "no matching repos on branch '#{branch}'"
+          return
+        end
         scope = tags.empty? ? "" : " tagged #{SweepArgs.phrase(tags, excludes)}"
         Doma::Logger.info probe_sets == ["@dirty"] ? "all repos#{scope} are clean" : "no repos#{scope} in #{probe_sets.join(" + ")}"
         return
