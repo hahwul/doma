@@ -29,6 +29,21 @@ The output:
 }
 ```
 
+### Export selected directories
+
+To move only active work projects to another machine, filter the snapshot by tag.
+
+```bash
+doma export -t work -x archived --portable -o work.json
+doma export -t 'work/**' -t api --yaml -o apis.yaml
+```
+
+Each directory must match every `-t` pattern and none of the `-x` patterns. You can repeat either flag or separate patterns with commas. With only `-x`, the snapshot includes untagged directories. Filters accept [tag globs](../tagging/) and skip expired tags. Dynamic sets such as `@dirty` are unavailable for export.
+
+The snapshot keeps **all active tags and their expiration times** on each selected directory. Check the tags and any portable remote URLs before sharing it. If no directory matches the filters, doma exits with code 3 and leaves an existing `-o` file untouched. Shell redirection with `>` truncates the file before doma starts.
+
+Use `doma import work.json` to merge the selected entries into another database. Using `--replace` deletes all existing registrations, including those outside the selection.
+
 ### Portable snapshots
 
 A plain export records absolute paths. Use `--portable` to make paths under your home directory reusable on another machine and to include Git remote URLs.

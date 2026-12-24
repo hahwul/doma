@@ -102,7 +102,7 @@ module Doma::CLI
       CmdSpec.new("run", "Run a command in every tagged directory",
         %w[-t --tag -x --exclude --branch --fail-fast --parallel --jobs --no-header -n --dry-run --json -h --help]),
       CmdSpec.new("export", "Dump the database",
-        %w[--json --yaml --portable -o --output -h --help]),
+        %w[-t --tag -x --exclude --json --yaml --portable -o --output -h --help]),
       CmdSpec.new("import", "Load a snapshot",
         %w[--merge --replace --clone -y --yes -n --dry-run -h --help]),
       CmdSpec.new("setup", "install / init / completion",
@@ -563,7 +563,7 @@ module Doma::CLI
 
       # -t/--tag value completion, only where the command takes it.
       lines << "complete -c doma -n '__fish_seen_subcommand_from #{cmds_with_flag("--tag")}' -s t -l tag -x -a '(command doma tags --names 2>/dev/null)' -d 'tag'"
-      lines << "complete -c doma -n '__fish_seen_subcommand_from #{SET_CMDS.join(' ')}' -s x -l exclude -x -a '(command doma tags --names 2>/dev/null)' -d 'exclude tag'"
+      lines << "complete -c doma -n '__fish_seen_subcommand_from #{cmds_with_flag("--exclude")}' -s x -l exclude -x -a '(command doma tags --names 2>/dev/null)' -d 'exclude tag'"
       # `@sets` next to tags wherever the selector takes them.
       sets = "-a '#{SET_NAMES}' -d 'set'"
       lines << "complete -c doma -n '__fish_seen_subcommand_from #{SET_CMDS.join(' ')}' -s t -l tag -x #{sets}"

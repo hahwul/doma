@@ -14,9 +14,17 @@ module Doma::CLI
       json_set = false
       yaml_set = false
       portable = false
+      tags = [] of String
+      excludes = [] of String
 
       parser = OptionParser.new do |p|
-        p.banner = "Usage: doma export [--json | --yaml] [--portable] [-o FILE]"
+        p.banner = "Usage: doma export [-t TAG ...] [-x TAG ...] [--json | --yaml] [--portable] [-o FILE]"
+        p.on("-t TAG", "--tag=TAG", "Require a tag or glob (repeatable, AND). Keep all active tags on matching paths") do |t|
+          tags.concat(Doma::Validator.split_tag_flag!(t))
+        end
+        p.on("-x TAG", "--exclude=TAG", "Skip paths matching any excluded tag or glob (repeatable)") do |t|
+          excludes.concat(Doma::Validator.split_tag_flag!(t, "-x"))
+        end
         p.on("--json", "Output as JSON (default)") { format = Doma::Exporter::Format::Json; json_set = true }
         p.on("--yaml", "Output as YAML") { format = Doma::Exporter::Format::Yaml; yaml_set = true }
         p.on("--portable", "For another machine: ~/-relative paths, plus each repo's origin URL for `import --clone`") { portable = true }
@@ -46,6 +54,24 @@ module Doma::CLI
         )
       end
 
+      unless tags.empty? && excludes.empty?
+        (tags + excludes).each do |pattern|
+          if pattern.starts_with?('@')
+            raise Doma::ValidationError.new("export accepts tags and globs only, got '#{pattern}'")
+          end
+          if Doma::TagGlob.pattern?(pattern)
+            # An impossible exclusion could silently export private paths.
+            if !pattern.matches?(/\A[A-Za-z0-9*?][A-Za-z0-9_.+*?:\/-]*\z/) || pattern.ends_with?('/') || pattern.includes?("//")
+              raise Doma::ValidationError.new("invalid export tag glob '#{pattern}' (use *, ** or ?)")
+            end
+            Doma::TagGlob.validate!(pattern)
+          else
+            Doma::Validator.tag!(pattern)
+          end
+        end
+        filter = Doma::Exporter::Filter.new(tags, excludes)
+      end
+
       Doma::Database.open do |db|
         if raw = output
           expanded = Doma::Validator.expand_home(raw)
@@ -57,21 +83,21 @@ module Doma::CLI
           validate_output_path!(path, output_info: stream.try(&.info))
           if stream
             # Use the open descriptor even if a shell redirected it to a file.
-            io_error { Doma::Exporter.write(db, format, stream, portable) }
+            io_error { Doma::Exporter.write(db, format, stream, portable, filter) }
           elsif File.exists?(path) && !File.file?(path)
             # A device or pipe can't take a temp file
             # beside it or be renamed over: write straight through, and
             # keep the success line out of what may be the data stream.
-            io_error { File.open(path, "w") { |f| Doma::Exporter.write(db, format, f, portable) } }
+            io_error { File.open(path, "w") { |f| Doma::Exporter.write(db, format, f, portable, filter) } }
           else
             io_error do
-              Doma::AtomicFile.write(path) { |file| Doma::Exporter.write(db, format, file, portable) }
+              Doma::AtomicFile.write(path) { |file| Doma::Exporter.write(db, format, file, portable, filter) }
             end
             Doma::Logger.success "exported to #{path}"
           end
         else
           validate_database_overlap!("/dev/stdout", STDOUT.info)
-          Doma::Exporter.write(db, format, STDOUT, portable)
+          Doma::Exporter.write(db, format, STDOUT, portable, filter)
         end
       end
     end

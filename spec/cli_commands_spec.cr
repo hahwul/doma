@@ -960,6 +960,91 @@ describe "doma list output flags" do
   end
 end
 
+describe "doma export tag filters" do
+  it "selects whole entries by active tags and strict globs in every output mode" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_temp_db do |db|
+      home = File.realpath(Doma::Config.home)
+      env = {"HOME" => home}
+      work = File.join(home, "repo")
+      FileUtils.mkdir_p(File.join(work, ".git"))
+      File.write(File.join(work, ".git/config"), "[remote \"origin\"]\n url = https://example.org/repo.git\n")
+      future = Time.utc.to_unix + 3600
+      db.add(work, %w[work/api active])
+      db.add(work, ["review"], expires_at: future)
+      db.add(work, ["archived"], expires_at: 1_i64)
+      db.add("/snapshot/nested", %w[work/api/v2 active], validate_path: false)
+      db.add("/snapshot/old", %w[work/api active archived], validate_path: false)
+      db.add("/snapshot/other", %w[work/api], validate_path: false)
+
+      %w[--json --yaml].each do |format|
+        [false, true].each do |portable|
+          args = ["export", "-t", "work/*", "--tag=active", "-x", "archive*,unused", format]
+          args << "--portable" if portable
+          result = run(args, env)
+          result[:status].success?.should be_true
+          entries = Doma::Importer.parse(result[:out]).entries
+          entries.size.should eq(1)
+          entry = entries.first
+          entry.path.should eq(portable ? "~/repo" : work)
+          entry.remote.should eq(portable ? "https://example.org/repo.git" : nil)
+          entry.tags.should eq(%w[active review work/api])
+          entry.expirations.should eq({"review" => future})
+        end
+      end
+    end
+  end
+
+  it "allows exclusion alone and keeps untagged directories" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_temp_db do |db|
+      db.add("/snapshot/private", ["private"], validate_path: false)
+      db.add("/snapshot/untagged", [] of String, validate_path: false)
+      db.add("/snapshot/expired", ["private"], validate_path: false, expires_at: 1_i64)
+      result = run(%w[export --exclude=private])
+      result[:status].success?.should be_true
+      Doma::Importer.parse(result[:out]).entries.map(&.path).should eq(%w[/snapshot/expired /snapshot/untagged])
+    end
+  end
+
+  it "leaves stdout and existing backups untouched when no directories match" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      seed_home(home)
+      env = {"DOMA_HOME" => home}
+      target = File.join(home, "backup")
+      File.write(target, "keep")
+      [%w[--json], %w[--yaml], %w[--portable]].each do |flags|
+        args = %w[export -t shared -x shared] + flags
+        result = run(args, env)
+        result[:status].exit_code.should eq(3)
+        result[:out].should be_empty
+        run(args + ["-o", target], env)[:status].exit_code.should eq(3)
+        File.read(target).should eq("keep")
+      end
+    end
+  end
+
+  it "rejects dynamic sets and invalid filters before writing" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      seed_home(home)
+      backup = File.join(home, "backup.json")
+      File.write(backup, "keep")
+      ["private[0-9]*", "private /*", "private//*", "private*/"].each do |pattern|
+        result = run(["export", "-x", pattern, "-o", backup], {"DOMA_HOME" => home})
+        result[:status].exit_code.should eq(2)
+        File.read(backup).should eq("keep")
+      end
+      [["-t", "work,@dirty"], %w[-x @failed], ["--tag", ""], ["-x", "bad tag"], ["-x", "*" * 257]].each do |args|
+        result = run(["export"] + args, {"DOMA_HOME" => home})
+        result[:status].exit_code.should eq(2)
+        result[:out].should be_empty
+      end
+    end
+  end
+end
+
 # ---------- export output-flag conflicts ----------
 
 describe "doma export output flags" do
