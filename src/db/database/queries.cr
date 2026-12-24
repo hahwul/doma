@@ -350,30 +350,31 @@ class Doma::Database
         GROUP BY tag_group
         SQL
     end
-    top = @db.query_all("#{counts} ORDER BY cnt DESC, 1 ASC LIMIT ?", top_n, as: {String, Int64})
-      .map { |row| TagSummary.new(row[0], row[1]) }
+    top = @db.query_all("#{counts} ORDER BY cnt DESC, 1 ASC LIMIT ?", top_n) do |row|
+      TagSummary.new(row.read(String), row.read(Int64))
+    end
 
     recent = @db.query_all(
-      <<-SQL, recent_n, as: {String, Int64}
+      <<-SQL, recent_n, as: {path: String, created_at: Int64}
         SELECT path, created_at
         FROM directories
         ORDER BY created_at DESC, path ASC
         LIMIT ?
         SQL
-    ).map { |row| {path: row[0], created_at: row[1]} }
+    )
 
     # Filter out never-used rows (last_used_at = 0) so a fresh DB
     # doesn't show a meaningless "Most used" section listing things
     # the user has never actually opened.
     most_used = @db.query_all(
-      <<-SQL, used_n, as: {String, Int64}
+      <<-SQL, used_n, as: {path: String, last_used_at: Int64}
         SELECT path, last_used_at
         FROM directories
         WHERE last_used_at > 0
         ORDER BY last_used_at DESC, path ASC
         LIMIT ?
         SQL
-    ).map { |row| {path: row[0], last_used_at: row[1]} }
+    )
 
     Stats.new(total_dirs, total_tags, top, recent, most_used)
   end
