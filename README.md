@@ -101,11 +101,14 @@ brew install doma
 
 ### From source
 
+Use Crystal 1.20 or newer, Shards and the SQLite development headers.
+
 ```bash
 git clone https://github.com/hahwul/doma.git
 cd doma
-shards install
+shards install --frozen
 shards build --release --no-debug --production
+./bin/doma run --help
 ```
 
 ### Pre-built binaries
@@ -148,6 +151,8 @@ cd "$(doma list -t crystal --pick)"
 
 ## Choosing directories
 
+> The [v0.6.1 release](https://github.com/hahwul/doma/releases/tag/v0.6.1) predates `--any-tag`, `--branch`, `pin` and filtered exports. If your installation lacks them, [build from source](#from-source). In the project checkout, use `./bin/doma` for the examples below.
+
 Preview the work projects on `main` tagged `rust` or `web`, excluding archived projects.
 
 ```bash
@@ -160,14 +165,14 @@ Check the paths, then run the tests. A project with both tags runs once.
 doma run work --any-tag rust,web -x archived --branch main -- make test
 ```
 
-If any tests fail, save the failures under a new tag before another run replaces `@failed`. Export those directories with all their active tags and expiration times.
+If tests ran and failed, check `doma list -t @failed --paths` before saving the failures under a new tag. A run with no matching directories leaves the previous retry list intact. The export includes all active tags and expiration times on those directories.
 
 ```bash
 doma pin retry/tests -t @failed --ttl 1d &&
   doma export -t retry/tests -o failures.json
 ```
 
-Retry with `doma run retry/tests --branch main -- make test`. The tag remembers which directories to retry. Pass `--branch` again to check their current branch.
+Once `pin` succeeds, retry with `doma run retry/tests --branch main -- make test`. Repeat `--branch` because the tag only records membership.
 
 See the [filter guide](https://doma.hahwul.com/usage/filters/) for supported options in `list`, `status`, `run`, `pin` and `export`.
 

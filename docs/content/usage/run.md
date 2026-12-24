@@ -20,7 +20,6 @@ This previews one run per directory tagged `rust`, `web` or both, skipping archi
 
 ```bash
 doma run work --branch main -- make test
-doma run @failed --branch main -- make test
 ```
 
 `--branch` matches an exact local branch name. doma checks each worktree when selecting targets and again just before starting its command. If the second check fails, doma skips the command, reports exit code 126 for that directory, and keeps the path in `@failed`. Repeat `--branch` on retries because `@failed` stores paths only.
@@ -52,19 +51,23 @@ When a run targets multiple directories, doma prints a summary to stderr and lis
 
 ## Retry what failed (`@failed`)
 
-Use `@failed` to retry a command in the directories that failed the previous run. A dry run leaves that list alone.
+Use `@failed` to retry the directories that did not pass. A dry run or a run with no targets (exit 3) leaves the previous retry list intact. Check the paths before retrying, especially if another terminal uses the same `DOMA_HOME`.
 
 ```bash
-doma run crystal -- crystal spec      # 2 failed
-# …fix things…
-doma run @failed -- crystal spec      # only those 2; whatever still fails stays in @failed
-doma list -t @failed --paths          # or inspect them
+doma list -t @failed --paths
+doma run @failed --branch main --dry-run -- make test
 ```
 
-The retry list includes directories that `--fail-fast` skipped. To keep this list for a day, [save it with pin](../ttl-and-marks/#save-a-selection-with-pin) before the next run replaces it.
+The list includes directories skipped by `--fail-fast`. **A retry with matching targets replaces the entire list.** For example, if two projects failed and only one is on `main`, a successful retry on `main` clears `@failed` even though the other project never ran. To keep both paths for a day, [save them with pin](../ttl-and-marks/#save-a-selection-with-pin) before retrying.
 
 ```bash
 doma pin retry/build -t @failed --ttl 1d
+```
+
+Once you have checked the targets and saved any paths you need, retry on the original branch.
+
+```bash
+doma run @failed --branch main -- make test
 ```
 
 ## Dynamic sets

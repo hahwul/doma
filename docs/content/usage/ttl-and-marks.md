@@ -54,23 +54,38 @@ doma mark spike --ttl 4h
 
 Use `pin` to give a group of registered directories a new tag. Supply at least one `-t`. You can combine tags, globs and dynamic sets with `-t` and `-x`. The default lifetime is seven days.
 
-Each completed `doma run` replaces `@failed`. A dry run leaves it intact. Preview the failures as JSON, then save them before running another command across your projects.
+A run with matching targets replaces `@failed`. A dry run or a run with no matches leaves it intact. Preview the failures as JSON, then save them before running another command across your projects.
 
 ```bash
 doma pin retry/build -t @failed --ttl 1d --dry-run --json
-doma pin retry/build -t @failed --ttl 1d
-doma run docs -- make check
-doma run retry/build -- make test
 ```
 
-The preview returns `tag`, `expires_at` (Unix seconds), `dry_run` and sorted `paths` without creating a tag. Saving evaluates the selection again. An empty selection exits 3. An existing name exits 4. Neither case changes any tags.
+The preview returns `tag`, `expires_at` (Unix seconds), `dry_run` and sorted `paths` without creating a tag. Check the paths, then save. The `&&` starts the next run only if `pin` succeeds.
+
+```bash
+doma pin retry/build -t @failed --ttl 1d &&
+  doma run docs -- make check
+```
+
+Saving evaluates the selection again. If no directories match, `pin` exits 3. If the name is taken, `pin` exits 4 and leaves the old tag intact. Choose another name for both the save and the retry.
+
+After saving successfully, you can retry the original projects even if the docs check has replaced `@failed`.
+
+```bash
+doma run retry/build -- make test
+```
 
 You can also save the repositories that have uncommitted changes today. Preview the selection, then create a seven-day review tag.
 
 ```bash
 doma pin review -t 'work/*' -t @dirty -x archived --dry-run
-doma pin review -t 'work/*' -t @dirty -x archived
-doma status review
+```
+
+If the paths look right, save the tag and inspect its members.
+
+```bash
+doma pin review -t 'work/*' -t @dirty -x archived &&
+  doma status review
 ```
 
 The tag stays on those directories even after you commit the changes. Only tag membership is saved. Use a new name for each selection. An expired tag still reserves its name until you run `doma prune --expired`.
