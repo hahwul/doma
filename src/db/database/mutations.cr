@@ -58,8 +58,14 @@ class Doma::Database
   # the TTL (including a reset to permanent). Restoring from trash must
   # preserve a live binding even if the snapshot has a different TTL.
   def attach_tags_tx(cnn : DB::Connection, directory_id : Int64, tags : Array(String), now : Int64,
-                     *, keep_existing : Bool = false, & : String -> Int64?)
-    conflict = keep_existing ? "DO NOTHING" : "DO UPDATE SET expires_at = excluded.expires_at"
+                     *, keep_existing : Bool = false, merge : Bool = false, & : String -> Int64?)
+    conflict = if keep_existing
+                 "ON CONFLICT(directory_id, tag_id) DO NOTHING"
+               elsif merge
+                 MERGE_KEEP_LONGER_TTL
+               else
+                 "ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at = excluded.expires_at"
+               end
     Sql.each_batch(tags, per_row: 3) do |batch|
       cnn.exec(
         "INSERT OR IGNORE INTO tags (name, created_at) VALUES #{Sql.placeholders_for(batch.size, "(?, ?)")}",
@@ -72,7 +78,7 @@ class Doma::Database
       cnn.exec(
         "INSERT INTO directory_tags (directory_id, tag_id, expires_at) VALUES " \
         "#{Sql.placeholders_for(batch.size, "(?, ?, ?)")} " \
-        "ON CONFLICT(directory_id, tag_id) #{conflict}",
+        "#{conflict}",
         args: batch.flat_map { |tag| [directory_id, ids[tag], yield tag] of DB::Any }
       )
     end

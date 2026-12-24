@@ -146,24 +146,11 @@ module Doma
               ttls[tag] = ttls.has_key?(tag) ? longer_ttl(ttls[tag], ttl) : ttl
             end
           end
-          # Merge must not let an old snapshot's deadline shorten (or
-          # expire) a live binding: keep the longer lifetime, as
-          # `move`/`rename` do (MERGE_KEEP_LONGER_TTL).
-          if existed && mode == Mode::Merge
-            cnn.query_all(
-              "SELECT t.name, dt.expires_at FROM directory_tags dt " \
-              "JOIN tags t ON t.id = dt.tag_id WHERE dt.directory_id = " \
-              "(SELECT id FROM directories WHERE path = ?)",
-              abs, as: {String, Int64?}
-            ).each do |(name, live)|
-              ttls[name] = longer_ttl(ttls[name], live) if ttls.has_key?(name)
-            end
-          end
           # Register the path once, even for an untagged directory. A
           # snapshot from another machine may point to an absent path.
           now = Time.utc.to_unix
           directory_id = db.upsert_directory_tx(cnn, abs, now)
-          db.attach_tags_tx(cnn, directory_id, ttls.keys, now) { |tag| ttls[tag] }
+          db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge) { |tag| ttls[tag] }
           existed ? (updated += 1) : (added += 1)
           if (remote = entry.remote.presence) && absent?(abs)
             clonable << {abs, remote}
