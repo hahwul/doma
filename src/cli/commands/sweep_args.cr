@@ -113,7 +113,7 @@ module Doma::CLI
 
     # Each worker reuses its status for both include and exclude predicates.
     def self.apply_git_sets(entries : Array(Doma::Entry), includes : Array(String), excludes : Array(String),
-                        jobs : Int32? = nil) : Array(Doma::Entry)
+                            jobs : Int32? = nil) : Array(Doma::Entry)
       return entries if includes.empty? && excludes.empty?
       selectors = (includes + excludes).uniq.reject("@failed")
       return entries if selectors.empty?

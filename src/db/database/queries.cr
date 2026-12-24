@@ -62,7 +62,10 @@ class Doma::Database
   # avoid building a temporary ID set for this common pipeline.
   def each_path(tag : String?, sort : SortBy, include_expired : Bool, *, first_only : Bool = false, &)
     if tag && TagGlob.pattern?(tag)
-      return each_glob_path(tag, sort, include_expired) { |path| yield path }
+      return each_glob_path(tag, sort, include_expired) do |path|
+        yield path
+        break if first_only
+      end
     end
     scope = if tag
               expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"

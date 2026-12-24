@@ -217,16 +217,17 @@ module Doma::CLI
         db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
           next unless failed.matches?(row.path)
           entry = include_expired ? row : row.active_at(now)
+          matches = filter.matches?(entry)
           if count_hidden && (expired = row.tags.size - entry.tags.size) > 0
-            if dynamic && !stream
+            if !dynamic
+              hidden += expired if filter.matches?(row)
+            elsif matches && git_sets
               hidden_by_id[row.id] = expired
-            elsif dynamic
-              hidden += expired if filter.matches?(entry)
-            elsif filter.matches?(row)
+            elsif matches
               hidden += expired
             end
           end
-          next unless filter.matches?(entry)
+          next unless matches
           unless stream
             entries << entry
             next

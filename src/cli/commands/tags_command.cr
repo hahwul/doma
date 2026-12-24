@@ -117,17 +117,13 @@ module Doma::CLI
         # name order from each_tag_summary, even with nested groups.
         start = 0
         while slash = tag.name.byte_index('/', start)
-          node = node.child(tag.name.byte_slice(start, slash - start), tag.count)
+          segment = tag.name.byte_slice(start, slash - start)
+          node = node.children[segment] ||= TreeNode.new
+          node.increment(tag.count)
           start = slash + 1
         end
         leaf = start.zero? ? tag : Doma::Database::TagSummary.new(tag.name.byte_slice(start), tag.count)
         node.leaves << leaf
-      end
-
-      protected def child(segment : String, count : Int64) : TreeNode
-        node = @children[segment] ||= TreeNode.new
-        node.increment(count)
-        node
       end
 
       protected def increment(count : Int64)
