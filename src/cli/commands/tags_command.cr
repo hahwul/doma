@@ -113,10 +113,15 @@ module Doma::CLI
 
       def add(tag : Doma::Database::TagSummary)
         node = self
-        if tag.name.includes?('/')
-          tag.name.split('/')[0...-1].each { |seg| node = node.child(seg, tag.count) }
+        # Each leaf only needs its last segment. Siblings arrive in
+        # name order from each_tag_summary, even with nested groups.
+        start = 0
+        while slash = tag.name.byte_index('/', start)
+          node = node.child(tag.name.byte_slice(start, slash - start), tag.count)
+          start = slash + 1
         end
-        node.leaves << tag
+        leaf = start.zero? ? tag : Doma::Database::TagSummary.new(tag.name.byte_slice(start), tag.count)
+        node.leaves << leaf
       end
 
       protected def child(segment : String, count : Int64) : TreeNode
@@ -154,7 +159,7 @@ module Doma::CLI
       # `├─` to `└─` and the indent for that branch drops the vertical
       # bar, matching standard `tree(1)` output.
       group_keys = node.children.keys.sort!
-      leaves = node.leaves.sort_by(&.name)
+      leaves = node.leaves
       total_siblings = group_keys.size + leaves.size
 
       idx = 0
@@ -174,7 +179,7 @@ module Doma::CLI
         connector = last ? "└─" : "├─"
         # Show only the final segment in the tree; the parent path is
         # already implied by the indentation.
-        tail = leaf.name.split('/').last
+        tail = leaf.name
         tail_str = color ? tail.colorize(:yellow).to_s : tail
         puts "#{indent}#{connector} #{tail_str}\t#{leaf.count}"
       end
