@@ -162,7 +162,9 @@ module Doma
       end
 
       private def id_satisfy?(entry : Entry, parsed : Parsed) : Bool
-        parsed.id_prefixes.all? { |prefix| entry.short_id.downcase.starts_with?(prefix) }
+        return true if parsed.id_prefixes.empty?
+        id = Entry.search_text(entry.short_id)
+        parsed.id_prefixes.all? { |prefix| id.starts_with?(prefix) }
       end
     end
   end
