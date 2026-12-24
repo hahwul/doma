@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.7.0
+
+Choose projects by tag or Git branch, save the failures from a run for later, and export just the directories you need. See [Choosing directories](https://doma.hahwul.com/usage/filters/) for a complete example (#122, #123).
+
+### Added
+
+- `list`, `status` and `run` accept `--any-tag rust,web` to match either literal tag or both. Combine one group with required tags (`-t`) and exclusions (`-x`). `run` executes the command once per directory, even when both tags match (#120).
+- `--branch main` limits `list`, `status` and `run` to worktrees on that exact local branch. The filter skips detached HEADs and never switches branches (#117).
+- `doma pin retry/build -t @failed --ttl 1d` saves the current failures under a new tag before another run replaces the list. Pins default to seven days and support `--dry-run` and `--json` (#118).
+- `doma export -t work -x archived -o work.json` selects directories by tag or glob. JSON, YAML and portable snapshots keep every active tag and expiration on each match. If the filters match nothing, doma exits 3 and leaves an existing output file untouched (#119).
+
+### Reliability
+
+- `run --branch` rechecks each worktree just before launching the command. If the check fails, doma skips the command, reports exit code 126 for that directory and keeps it in `@failed`. Repeat the branch filter when retrying (#121).
+- Missing option values and invalid exclusions now fail early. For example, `-x --dry-run` can no longer turn a preview into a real run, and `export -o --exclude=private` cannot write an unfiltered snapshot (#121).
+- `run` and `pin` previews leave the live database schema untouched, even on a first run or with an older database (#121).
+
+### Performance
+
+- `list` streams more results, including grouped paths. Standard JSON and YAML exports stream entries unless you use `--portable`. Literal tag filters narrow export queries, and imports use less memory (#110, #113, #115, #116, #121).
+- The interactive finder reuses match buffers as you type. Glob previews, noninteractive picks, `@failed` retries and statistics process fewer rows or allocate less memory (#109, #114, #115).
+- Trash lookups and age-based purges stream records. `doctor` counts missing paths without loading their tags, and `prune --gone` rechecks registrations before permanent removal (#112, #116).
+
+### Packaging and documentation
+
+- Alpine packaging finds versioned APKs in both current and older `abuild` output directories (#108).
+- Only the documentation deployment job receives repository write access in the Hwaro workflow (#111).
+
 ## v0.6.1
 
 This patch release improves recovery after interrupted commands and reduces memory use when working with large directory collections.
