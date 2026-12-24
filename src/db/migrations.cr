@@ -144,8 +144,10 @@ module Doma
     private def self.apply_v3(cnn : DB::Connection)
       unless column_exists?(cnn, "directories", "short_id")
         cnn.exec("ALTER TABLE directories ADD COLUMN short_id TEXT")
-        backfill_short_ids(cnn)
+        # SQLite allows multiple NULLs in a unique index. Build it first
+        # so every collision check during backfill is an indexed lookup.
         cnn.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_directories_short_id ON directories(short_id)")
+        backfill_short_ids(cnn)
       end
 
       unless column_exists?(cnn, "directory_tags", "expires_at")
