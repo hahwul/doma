@@ -240,22 +240,20 @@ module Doma::CLI
     end
 
     private def render_json(info : Doma::Entry, ttl_map : Hash(String, Int64), exists : Bool)
-      payload = {
-        # Always present, in both the hit and miss shapes, so a consumer
-        # branches on one key instead of probing for `short_id`.
-        "found"        => true,
-        "short_id"     => info.short_id,
-        "path"         => info.path,
-        "basename"     => info.basename,
-        "tags"         => info.tags,
-        "created_at"   => info.created_at,
-        "last_used_at" => info.last_used_at,
-        "exists"       => exists,
-      } of String => String | Bool | Int64 | Array(String) | Hash(String, Int64)
-      unless ttl_map.empty?
-        payload["expirations"] = ttl_map
+      JSON.build(STDOUT) do |json|
+        json.object do
+          json.field "found", true
+          json.field "short_id", info.short_id
+          json.field "path", info.path
+          json.field "basename", info.basename
+          json.field "tags", info.tags
+          json.field "created_at", info.created_at
+          json.field "last_used_at", info.last_used_at
+          json.field "exists", exists
+          json.field "expirations", ttl_map unless ttl_map.empty?
+        end
       end
-      puts payload.to_json
+      puts
     end
 
     private def render_text(info : Doma::Entry, ttl_map : Hash(String, Int64), exists : Bool, raw : String)
