@@ -151,7 +151,7 @@ cd "$(doma list -t crystal --pick)"
 
 ## Choosing directories
 
-> The [v0.6.1 release](https://github.com/hahwul/doma/releases/tag/v0.6.1) predates `--any-tag`, `--branch`, `pin` and filtered exports. If your installation lacks them, [build from source](#from-source). In the project checkout, use `./bin/doma` for the examples below.
+> `--any-tag`, `--branch`, `pin` and filtered exports are new in v0.7.0. If your installation lacks them, [build from source](#from-source). In the project checkout, use `./bin/doma` for the examples below.
 
 Preview the work projects on `main` tagged `rust` or `web`, excluding archived projects.
 

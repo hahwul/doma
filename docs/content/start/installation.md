@@ -92,7 +92,7 @@ doma version
 doma doctor
 ```
 
-To check support for [directory filters](../../usage/filters/), look for `--any-tag` and `--branch` in `doma run --help`, `-t` and `-x` in `doma export --help`, and try `doma pin --help`. The v0.6.1 release predates these features. A build from `main` can report the same version until the next version bump.
+To check support for [directory filters](../../usage/filters/), look for `--any-tag` and `--branch` in `doma run --help`, `-t` and `-x` in `doma export --help`, and try `doma pin --help`. These features are new in v0.7.0.
 
 `doma doctor` shows the paths doma uses, the configuration status, and the database size and record counts.
 

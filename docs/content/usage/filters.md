@@ -4,7 +4,7 @@ description = "Combine tags, exclusions and Git branches in list, status and run
 weight = 1
 +++
 
-> The v0.6.1 release predates these examples. [Check your installation](../../start/installation/#verify-the-install) or [build from source](../../start/installation/#from-source) if a command or flag is missing.
+> These examples use features introduced in v0.7.0. [Check your installation](../../start/installation/#verify-the-install) or [build from source](../../start/installation/#from-source) if a command or flag is missing.
 
 Suppose you want to test work projects tagged `rust` or `web`, skip archived projects, and stay on `main`. Start with the paths.
 
