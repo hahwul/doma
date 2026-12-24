@@ -51,11 +51,14 @@ module Doma
     end
 
     def tags!(raw : Enumerable(String)) : Array(String)
-      raw.flat_map(&.split(','))
-        .map(&.strip)
-        .reject(&.empty?)
-        .map { |t| tag!(t) }
-        .uniq!
+      tags = [] of String
+      raw.each do |value|
+        value.split(',') do |part|
+          tag = part.strip
+          tags << tag!(tag) unless tag.empty?
+        end
+      end
+      tags.uniq!
     end
 
     # Best-effort coercion of a string into a valid tag — used for *derived*
