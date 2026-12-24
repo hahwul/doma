@@ -274,6 +274,14 @@ describe "current branch selection" do
         JSON.parse(result[:out]).as_a.map(&.["path"].as_s).should eq([clean])
       end
 
+      rs(["add", other, dirty, "-t", "api"], home)[:status].success?.should be_true
+      rs(["add", clean, "-t", "web"], home)[:status].success?.should be_true
+      combined = ["--branch", "main", "--any-tag", "api,web", "-x", "@dirty"]
+      rs(["list", "--paths"] + combined, home)[:out].lines.should eq([clean])
+      rs(["run", "--dry-run"] + combined + %w[-- true], home)[:out].lines.should eq([clean])
+      result = rs(["status", "--json"] + combined, home)
+      JSON.parse(result[:out]).as_a.map(&.["path"].as_s).should eq([clean])
+
       rs(%w[status --branch Main --json], home)[:out].strip.should eq("[]")
       rs(%w[run work --branch Main -- true], home)[:status].exit_code.should eq(3)
       rs(%w[run --branch main -- true], home)[:status].exit_code.should eq(2)

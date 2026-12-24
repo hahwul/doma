@@ -117,7 +117,15 @@ dcode crystal
 doma list -t crystal -t work --paths
 ```
 
-Repeat `-t` to require every given tag. Use `-x` to exclude a tag. The same options work with `run` and `status`.
+Repeat `-t` to require every given tag. Use `-x` to exclude a tag. To require at least one of several literal tags, pass `--any-tag` once. The same options work with `run` and `status`.
+
+Run once per work directory tagged `rust`, `web` or both, skipping archived directories.
+
+```bash
+doma run work --any-tag rust,web -x archived -- make test
+```
+
+Combine exclusions with tag patterns as needed.
 
 ```bash
 doma run crystal -x archived -- shards update

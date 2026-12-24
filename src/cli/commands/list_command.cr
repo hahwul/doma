@@ -28,10 +28,10 @@ module Doma::CLI
     # `setup completion` completes exactly what the parser accepts.
     BY_CHOICES = %w[path recent used recency tag]
 
-    private record Filter, includes : Array(String), excludes : Array(String), query : String? do
+    private record Filter, includes : Array(String), excludes : Array(String), any_tags : Set(String), query : String? do
       def matches?(entry : Doma::Entry) : Bool
         term = query
-        (!term || entry.matches_query?(term)) && Doma::TagGlob.satisfy?(entry.tags, includes, excludes)
+        (!term || entry.matches_query?(term)) && Doma::TagGlob.satisfy?(entry.tags, includes, excludes, any_tags)
       end
     end
 
@@ -50,11 +50,12 @@ module Doma::CLI
       sort : Doma::Database::SortBy? = nil
       group_by_tag = false
       branch : String? = nil
+      any_tags = Set(String).new
       excludes = [] of String
       positional = [] of String
 
       parser = OptionParser.new do |p|
-        p.banner = "Usage: doma list [<query>] [-t TAG ...] [-x TAG ...] [--branch NAME] [--by path|recent|tag] [--check] [--include-expired] [--json] [--paths] [-0] [--pick]\n" \
+        p.banner = "Usage: doma list [<query>] [-t TAG ...] [--any-tag TAGS] [-x TAG ...] [--branch NAME] [--by path|recent|tag] [--check] [--include-expired] [--json] [--paths] [-0] [--pick]\n" \
                    "  (aliases for 'recent': 'used', 'recency')"
         # Repeatable / comma-separated, mirroring `add` and `rm`. Multiple
         # tags AND together — i.e. only directories carrying every listed
@@ -67,6 +68,7 @@ module Doma::CLI
         p.on("--branch NAME", "Only Git worktrees currently on this exact branch") do |name|
           branch = SweepArgs.branch!(name, branch)
         end
+        SweepArgs.any_tag_option(p, any_tags)
         p.on("-x TAG", "--exclude=TAG", "Drop directories carrying TAG (repeatable, glob ok)") do |t|
           Doma::Validator.split_tag_flag!(t, "-x").each { |x| excludes << x }
         end
@@ -149,7 +151,7 @@ module Doma::CLI
         tag_ex, set_ex = SweepArgs.split_sets(excludes)
         # Validate every glob before writing a streaming JSON prefix.
         (tag_in + tag_ex).each { |pattern| Doma::TagGlob.validate!(pattern) }
-        filter = Filter.new(tag_in, tag_ex, query.try(&.unicode_normalize(:nfc).downcase))
+        filter = Filter.new(tag_in, tag_ex, any_tags, query.try(&.unicode_normalize(:nfc).downcase))
         failed = SweepArgs::FailedFilter.new(set_in, set_ex)
         dynamic = !branch.nil? || !set_in.empty? || !set_ex.empty?
         git_sets = !branch.nil? || {set_in, set_ex}.any? { |sets| sets.any? { |name| name != "@failed" } }
@@ -172,14 +174,14 @@ module Doma::CLI
             if chosen = first
               return emit_noninteractive(db, chosen, count, tags, mode.first?)
             end
-            return pick_miss!(db, tags, excludes, query)
+            return pick_miss!(db, tags, excludes, any_tags, query)
           end
         end
 
         if paths_only && group_by_tag && !query && !dynamic &&
-           tag_in.size + tag_ex.size <= Doma::Sql::MAX_BINDS &&
+           tag_in.size + tag_ex.size + any_tags.size <= Doma::Sql::MAX_BINDS &&
            {tag_in, tag_ex}.all? { |names| names.none? { |name| Doma::TagGlob.pattern?(name) } }
-          db.each_grouped_path(include_expired, tag_in, tag_ex) do |path|
+          db.each_grouped_path(include_expired, tag_in, tag_ex, any_tags: any_tags) do |path|
             STDOUT << path << sep
             written = true
           end
@@ -187,8 +189,8 @@ module Doma::CLI
           return if written
         end
 
-        if paths_only && stream && !dynamic && !query && SweepArgs.project_paths?(tag_in, tag_ex)
-          db.each_path(tag_in, tag_ex, by, include_expired) do |path|
+        if paths_only && stream && !dynamic && !query && SweepArgs.project_paths?(tag_in, tag_ex, any_tags)
+          db.each_path(tag_in, tag_ex, by, include_expired, any_tags: any_tags) do |path|
             STDOUT << path << sep
             written = true
           end
@@ -256,7 +258,7 @@ module Doma::CLI
           end
           hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
           if pick_mode
-            return run_pick(db, entries, pick_query, pick_override, tags, excludes, query)
+            return run_pick(db, entries, pick_query, pick_override, tags, excludes, any_tags, query)
           end
           written = !entries.empty?
           if json_mode && !groups
@@ -273,7 +275,7 @@ module Doma::CLI
         end
 
         if !written && !json_mode
-          report_empty(db, tags, excludes, query, hidden)
+          report_empty(db, tags, excludes, any_tags, query, hidden)
           return
         end
         emit_groups(groups, json_mode, paths_only, sep, color) if groups
@@ -359,8 +361,8 @@ module Doma::CLI
     # Nothing matched: explain why (the empty_message), then layer on the
     # most useful next step — a typo/parent hint for a bogus tag, or the
     # first-run "add ." cue when the database is simply empty.
-    private def report_empty(db : Doma::Database, tags : Array(String), excludes : Array(String), query : String?, hidden : Int64)
-      STDERR.puts(Doma::TUI::Text.sanitize(empty_message(tags, query, excludes)))
+    private def report_empty(db : Doma::Database, tags : Array(String), excludes : Array(String), any_tags : Set(String), query : String?, hidden : Int64)
+      STDERR.puts(Doma::TUI::Text.sanitize(empty_message(tags, query, excludes, any_tags)))
       print_ttl_footer(hidden)
       # Only suggest for literal (non-glob) tag names that aren't in
       # the catalog at all. An empty AND intersection between two
@@ -371,7 +373,7 @@ module Doma::CLI
       # First-run cue: an unfiltered, empty DB is almost always a
       # newcomer who just installed and ran `list` to see what doma
       # does. Point them at the obvious next step.
-      if tags.empty? && query.nil? && db.empty?
+      if tags.empty? && any_tags.empty? && query.nil? && db.empty?
         STDERR.puts "  hint: try `doma add .` to register the current directory"
       end
     end
@@ -403,8 +405,8 @@ module Doma::CLI
     end
 
     private def each_pick_path(db, filter, pick_query, by, include_expired, first_only, &)
-      if !filter.query && !pick_query && SweepArgs.project_paths?(filter.includes, filter.excludes)
-        return db.each_path(filter.includes, filter.excludes, by, include_expired, first_only: first_only) { |path| yield path }
+      if !filter.query && !pick_query && SweepArgs.project_paths?(filter.includes, filter.excludes, filter.any_tags)
+        return db.each_path(filter.includes, filter.excludes, by, include_expired, first_only: first_only, any_tags: filter.any_tags) { |path| yield path }
       end
 
       # Keep the distinction between an empty selector and a secondary
@@ -438,8 +440,8 @@ module Doma::CLI
     #                          cancellation is exit 130
     #   - N entries + no TTY → error (exit 4) unless `--first` / selector
     #                          `first` opts into the first in sort order
-    private def run_pick(db : Doma::Database, entries : Array(Doma::Entry), pick_query : String?, pick_override : Doma::Settings::SelectorMode?, tags : Array(String), excludes : Array(String), query : String?)
-      pick_miss!(db, tags, excludes, query) if entries.empty?
+    private def run_pick(db : Doma::Database, entries : Array(Doma::Entry), pick_query : String?, pick_override : Doma::Settings::SelectorMode?, tags : Array(String), excludes : Array(String), any_tags : Set(String), query : String?)
+      pick_miss!(db, tags, excludes, any_tags, query) if entries.empty?
 
       if pick_query
         entries = Doma::TUI::Query.contains(entries, pick_query)
@@ -456,9 +458,9 @@ module Doma::CLI
       emit_choice(db, path)
     end
 
-    private def pick_miss!(db, tags, excludes, query) : NoReturn
+    private def pick_miss!(db, tags, excludes, any_tags, query) : NoReturn
       raise Doma::NotFoundError.new(
-        empty_message(tags, query, excludes),
+        empty_message(tags, query, excludes, any_tags),
         hint: pick_miss_hint(db, tags, query)
       )
     end
@@ -525,9 +527,9 @@ module Doma::CLI
         input == "."
     end
 
-    private def empty_message(tags : Array(String), query : String?, excludes : Array(String)) : String
-      if !tags.empty?
-        query ? "no matches for '#{query}' tagged #{SweepArgs.phrase(tags, excludes)}" : "no directories tagged #{SweepArgs.phrase(tags, excludes)}"
+    private def empty_message(tags : Array(String), query : String?, excludes : Array(String), any_tags : Set(String)) : String
+      if !tags.empty? || !any_tags.empty?
+        query ? "no matches for '#{query}' tagged #{SweepArgs.phrase(tags, excludes, any_tags)}" : "no directories tagged #{SweepArgs.phrase(tags, excludes, any_tags)}"
       elsif !excludes.empty?
         query ? "no matches for '#{query}', excluding #{SweepArgs.excluded(excludes)}" : "nothing left after excluding #{SweepArgs.excluded(excludes)}"
       else

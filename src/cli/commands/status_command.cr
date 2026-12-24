@@ -37,14 +37,16 @@ module Doma::CLI
       jobs : Int32? = nil
       flag_tags = [] of String
       branch : String? = nil
+      any_tags = Set(String).new
       excludes = [] of String
       positional = [] of String
 
       parser = OptionParser.new do |p|
-        p.banner = "Usage: doma status [<tag> | -t TAG]... [-x TAG]... [--branch NAME] [--dirty] [--jobs N] [--json]"
+        p.banner = "Usage: doma status [<tag> | -t TAG]... [--any-tag TAGS] [-x TAG]... [--branch NAME] [--dirty] [--jobs N] [--json]"
         p.on("-t TAG", "--tag=TAG", "Tag selector (repeatable or comma-separated; AND with the positional tag)") do |t|
           flag_tags.concat(Doma::Validator.split_tag_flag!(t))
         end
+        SweepArgs.any_tag_option(p, any_tags)
         p.on("--branch NAME", "Only Git worktrees currently on this exact branch") do |name|
           branch = SweepArgs.branch!(name, branch)
         end
@@ -79,7 +81,8 @@ module Doma::CLI
       probe_sets, tags = tags.partition { |t| SweepArgs::STATUS_SETS.has_key?(t) }
       probe_excludes, other_excludes = excludes.partition { |t| SweepArgs::STATUS_SETS.has_key?(t) }
       probe_sets << "@dirty" if dirty_only && !probe_sets.includes?("@dirty")
-      filtered = !tags.empty? || !excludes.empty?
+      has_include = !tags.empty? || !any_tags.empty?
+      filtered = has_include || !excludes.empty?
 
       # Fail fast and clearly if git isn't installed — otherwise every
       # directory would probe to "not a git repo" and the user would
@@ -92,7 +95,7 @@ module Doma::CLI
       end
 
       entries = Doma::Database.open do |db|
-        SweepArgs.select(db, tags, other_excludes, Doma::Database::SortBy::Path, jobs)
+        SweepArgs.select(db, tags, other_excludes, Doma::Database::SortBy::Path, jobs, any_tags: any_tags)
       end
 
       states = probe_all(entries, jobs)
@@ -101,7 +104,7 @@ module Doma::CLI
         if filtered
           hint = Doma::Database.open { |db| SweepArgs.miss_hint(tags, db) } unless tags.empty?
           raise Doma::NotFoundError.new(
-            tags.empty? ? "nothing left after excluding #{SweepArgs.excluded(excludes)}" : "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
+            has_include ? "no directories tagged #{SweepArgs.phrase(tags, excludes, any_tags)}" : "nothing left after excluding #{SweepArgs.excluded(excludes)}",
             hint: hint
           )
         else
@@ -131,7 +134,7 @@ module Doma::CLI
           Doma::Logger.info "no matching repos on branch '#{branch}'"
           return
         end
-        scope = tags.empty? ? "" : " tagged #{SweepArgs.phrase(tags, excludes)}"
+        scope = has_include ? " tagged #{SweepArgs.phrase(tags, excludes, any_tags)}" : ""
         Doma::Logger.info probe_sets == ["@dirty"] ? "all repos#{scope} are clean" : "no repos#{scope} in #{probe_sets.join(" + ")}"
         return
       end

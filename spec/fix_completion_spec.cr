@@ -205,7 +205,7 @@ describe "completion fixes" do
       "d/plain/",
       "d/file.json",
       "--expired|--gone|--hard",
-      "--branch|--dirty|--exclude|--jobs|--json|--tag",
+      "--any-tag|--branch|--dirty|--exclude|--jobs|--json|--tag",
       "--pick",
       "completion|init|install",
       "bash|fish|zsh",

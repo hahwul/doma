@@ -180,3 +180,33 @@ describe "streamed selectors" do
     end
   end
 end
+
+describe "--any-tag" do
+  it "applies OR before grouping or picking and respects expiry and the bind limit" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_temp_db do |db|
+      home = Doma::Config.home
+      db.add("/p/a", %w[work], validate_path: false)
+      db.add("/p/a", %w[rust], validate_path: false, expires_at: 1_i64)
+      db.add("/p/b", %w[work web], validate_path: false)
+      db.add("/p/c", %w[work web rust], validate_path: false)
+      db.add("/p/d", %w[work rust archived], validate_path: false)
+      db.add("/p/e", %w[rust], validate_path: false)
+      db.bump_used!("/p/c")
+      args = ["-t", "work", "--any-tag", "rust,web,rust", "-x", "archived"]
+      run_doma(home, %w[list --paths] + args).should eq("/p/b\n/p/c\n")
+      run_doma(home, %w[list --paths --include-expired] + args).should eq("/p/a\n/p/b\n/p/c\n")
+      run_doma(home, %w[list --by recent -0] + args).should eq("/p/c\0/p/b\0")
+      run_doma(home, %w[list --by tag -0] + args).should eq("/p/c\0/p/b\0")
+      run_doma(home, %w[-q list --pick --first --by path] + args).should eq("/p/b\n")
+      run_doma(home, %w[-q run] + args + %w[--dry-run -- true]).should eq("/p/b\n/p/c\n")
+      run_doma(home, ["-q", "run", "wo*", "--any-tag", "web,rust", "-x", "arch*", "--dry-run", "--", "true"]).should eq("/p/b\n/p/c\n")
+      Doma::LastRun.save(%w[/p/a /p/c])
+      result = JSON.parse(run_doma(home, %w[list -t @failed --json] + args))
+      result.as_a.map(&.["path"].as_s).should eq(["/p/c"])
+
+      many = Array.new(Doma::Sql::MAX_BINDS) { |i| "other#{i}" } << "web"
+      run_doma(home, %w[list --paths --any-tag] + [many.join(',')]).should eq("/p/b\n/p/c\n")
+    end
+  end
+end

@@ -13,7 +13,7 @@ Based on each project's own documentation at the time of writing.
 | | doma | mani | gita | myrepos (`mr`) |
 |---|---|---|---|---|
 | Registering | CLI (`add`, `add -r`); no file to edit | `mani.yaml` you edit (`mani init` discovers repos) | CLI (`gita add`) | `.mrconfig` you edit, or `mr register` |
-| Grouping | tags; `-t` repeats to AND, `-x` excludes, globs | tags; boolean `--tags-expr` (and / or / not) | groups, context | by directory and config file; no tags |
+| Grouping | tags; `-t` repeats to AND, `--any-tag` allows one OR group, `-x` excludes, globs | tags; boolean `--tags-expr` (and / or / not) | groups, context | by directory and config file; no tags |
 | Select by live state | yes — dynamic sets (`@dirty`, `@failed`, `@ahead`, `@behind`, `@unreleased`) | no | no (state is shown, not selectable) | a per-repo `skip` hook; a retry queue for commands that failed offline |
 | Run a command across the set | `run`, `--parallel --jobs N` | `exec`, `--parallel --forks N` | `shell`, `super` | `mr run`, `-j N` |
 | Named, reusable tasks | no, by design | yes (`tasks:`) | yes (`cmds.json`) | yes (custom commands in config) |
@@ -29,7 +29,7 @@ Based on each project's own documentation at the time of writing.
 
 - **Shared configuration.** Teams can commit `mani.yaml` or `.mrconfig` to share a workspace definition. doma stores its directory list in a local SQLite database. Use `export --portable` and `import --clone` to recreate the list on another machine.
 - **Named tasks.** All three let you define a command once and call it by name. With doma, pass the command to `run`. Keep reusable tasks in a shell script, `justfile`, or `Makefile`.
-- **Tag expressions.** mani has boolean expressions over tags. doma has AND (`-t` repeated), NOT (`-x`), and globs, but no general OR.
+- **Tag expressions.** mani supports nested boolean expressions. doma combines repeated `-t` filters with one group of literal alternatives (`--any-tag`) and exclusions (`-x`).
 - **Other version control systems.** myrepos drives svn, mercurial, and more. doma's `status` and its git-derived sets only understand git (its `run` works on any directory).
 
 ### Where doma is different

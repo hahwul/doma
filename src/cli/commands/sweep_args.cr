@@ -31,6 +31,20 @@ module Doma::CLI
       name
     end
 
+    # A single OR group. Ordinary tags only, so the same membership
+    # check works in SQLite and the streaming entry reader.
+    def self.any_tag_option(parser, any_tags : Set(String))
+      parser.on("--any-tag=TAGS", "Require at least one comma-separated literal tag (once, no globs or @sets)") do |raw|
+        raise Doma::ValidationError.new("--any-tag may only be specified once") unless any_tags.empty?
+        Doma::Validator.split_tag_flag!(raw, "--any-tag").each do |name|
+          if name.starts_with?('@') || Doma::TagGlob.pattern?(name)
+            raise Doma::ValidationError.new("--any-tag accepts literal tags only, got '#{name}'")
+          end
+          any_tags << Doma::Validator.tag!(name)
+        end
+      end
+    end
+
     # At most one positional tag — a second bare word is far more often a
     # command missing its `--` than a second filter. More tags go via
     # repeatable `-t`; all of them AND together.
@@ -64,9 +78,9 @@ module Doma::CLI
 
     # A single glob is checked against its matching tag names. More
     # complex projections require literal tags within SQLite's bind limit.
-    def self.project_paths?(includes : Array(String), excludes : Array(String)) : Bool
-      return !includes.first.starts_with?('@') if includes.size == 1 && excludes.empty?
-      includes.size + excludes.size <= Doma::Sql::MAX_BINDS &&
+    def self.project_paths?(includes : Array(String), excludes : Array(String), any_tags = Set(String).new) : Bool
+      return !includes.first.starts_with?('@') if includes.size == 1 && excludes.empty? && any_tags.empty?
+      includes.size + excludes.size + any_tags.size <= Doma::Sql::MAX_BINDS &&
         {includes, excludes}.all? { |tags| tags.none? { |t| t.starts_with?('@') || Doma::TagGlob.pattern?(t) } }
     end
 
@@ -100,14 +114,14 @@ module Doma::CLI
     # applies the strict shell-glob rules to every pattern, and `@sets`
     # narrow what's left.
     def self.select(db : Doma::Database, includes : Array(String), excludes : Array(String),
-                    sort : Doma::Database::SortBy, jobs : Int32? = nil, *, branch : String? = nil) : Array(Doma::Entry)
+                    sort : Doma::Database::SortBy, jobs : Int32? = nil, *, branch : String? = nil, any_tags : Set(String)? = nil) : Array(Doma::Entry)
       includes, set_in = split_sets(includes)
       excludes, set_ex = split_sets(excludes)
       failed = FailedFilter.new(set_in, set_ex)
       entries = [] of Doma::Entry
       db.each_directory(includes.first?, sort: sort, paths: failed.scope) do |entry|
         next unless failed.matches?(entry.path)
-        entries << entry if Doma::TagGlob.satisfy?(entry.tags, includes, excludes)
+        entries << entry if Doma::TagGlob.satisfy?(entry.tags, includes, excludes, any_tags)
       end
       apply_git_sets(entries, set_in, set_ex, jobs, branch: branch)
     end
@@ -154,8 +168,10 @@ module Doma::CLI
     end
 
     # "'a' AND 'b', excluding 'c'" — for not-found and dry-run messages.
-    def self.phrase(includes : Array(String), excludes : Array(String)) : String
-      s = includes.map { |t| "'#{t}'" }.join(" AND ")
+    def self.phrase(includes : Array(String), excludes : Array(String), any_tags = Set(String).new) : String
+      terms = includes.map { |t| "'#{t}'" }
+      terms << "(#{any_tags.join(" OR ") { |t| "'#{t}'" }})" unless any_tags.empty?
+      s = terms.join(" AND ")
       s += ", excluding #{excluded(excludes)}" unless excludes.empty?
       s
     end
