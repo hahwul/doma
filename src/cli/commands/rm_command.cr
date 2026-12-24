@@ -52,8 +52,12 @@ module Doma::CLI
         # clear error. A name already stored is exempt: older versions
         # accepted names today's creation rules reject (`work/`), and rm
         # must still be able to drop them.
-        known = tags.empty? ? [] of String : db.tag_names
-        cleaned_tags = tags.uniq.map { |t| known.includes?(t) ? t : Doma::Validator.tag!(t) }
+        cleaned_tags = tags.uniq.map do |tag|
+          Doma::Validator.tag!(tag)
+        rescue ex : Doma::ValidationError
+          raise ex unless db.tag_exists?(tag)
+          tag
+        end
 
         batch = trash_batch(db, positional) if cleaned_tags.empty? && !hard
         positional.each do |raw|
@@ -178,7 +182,7 @@ module Doma::CLI
         end
       end
 
-      if !raw.includes?('/') && !raw.includes?('.') && db.tag_names.includes?(raw)
+      if !raw.includes?('/') && !raw.includes?('.') && db.tag_exists?(raw)
         return "looks like a tag name. To untag a path: " \
                "doma rm <path> -t #{raw} (or `doma rename #{raw} <new>` to relabel)"
       end

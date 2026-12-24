@@ -196,6 +196,10 @@ class Doma::Database
     end
   end
 
+  def tag_exists?(name : String) : Bool
+    !@db.query_one?("SELECT 1 FROM tags WHERE name = ?", name, as: Int64).nil?
+  end
+
   # Returns just the tag names — used by the Suggester to build "did
   # you mean …?" hints without round-tripping through TagSummary.
   def tag_names : Array(String)
