@@ -73,9 +73,9 @@ module Doma
       current = start
       loop do
         candidate = File.join(current, ".git")
-        if Dir.exists?(candidate)
-          return candidate
-        elsif File.file?(candidate)
+        info = File.info?(candidate)
+        return candidate if info.try(&.directory?)
+        if info.try(&.file?)
           # `.git` file points at a real gitdir (worktrees, submodules).
           if line = File.read_lines(candidate).find(&.starts_with?("gitdir:"))
             ref = line.sub("gitdir:", "").strip
