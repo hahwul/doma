@@ -150,6 +150,24 @@ module Doma::CLI
         stream = !group_by_tag && !dynamic && !pick_mode
         sep = null_sep ? '\0' : '\n'
         written = false
+        # A deterministic pick needs only the first path and, for its
+        # warning, the match count. Close the cursor before stamping usage.
+        if pick_mode && !dynamic && !query && !pick_query &&
+           (pick_override || Doma::Settings.current.selector) == Doma::Settings::SelectorMode::First &&
+           SweepArgs.literal_paths?(tag_in, tag_ex)
+          first = nil
+          count = 0
+          db.each_path(tag_in, tag_ex, by, include_expired) do |path|
+            first ||= path
+            count += 1
+            break if Doma::Logger.quiet?
+          end
+          if chosen = first
+            return emit_first(db, chosen, count, tags)
+          end
+          return run_pick(db, [] of Doma::Entry, pick_query, pick_override, tags, excludes, query)
+        end
+
         if paths_only && stream && !query && SweepArgs.literal_paths?(tag_in, tag_ex)
           db.each_path(tag_in, tag_ex, by, include_expired) do |path|
             STDOUT << path << sep
@@ -401,19 +419,21 @@ module Doma::CLI
         raise Doma::Error.new("selection cancelled", 130) unless path = result.path
         emit_choice(db, path)
       in Doma::Settings::SelectorMode::First
-        # Deterministic auto-pick. Warn so scripted callers don't silently
-        # get a heuristic choice they didn't expect.
-        unless Doma::Logger.quiet?
-          Doma::Logger.warn(
-            "#{pick_context(tags)} matches #{entries.size} directories; picked the first in sort order. " \
-            "Refine the filter (or --by) to disambiguate."
-          )
-        end
-        emit_choice(db, entries.first.path)
+        emit_first(db, entries.first.path, entries.size, tags)
       in Doma::Settings::SelectorMode::Auto
         # Already resolved above; this branch satisfies exhaustiveness.
         emit_choice(db, entries.first.path)
       end
+    end
+
+    private def emit_first(db : Doma::Database, path : String, count : Int32, tags : Array(String))
+      if count > 1 && !Doma::Logger.quiet?
+        Doma::Logger.warn(
+          "#{pick_context(tags)} matches #{count} directories; picked the first in sort order. " \
+          "Refine the filter (or --by) to disambiguate."
+        )
+      end
+      emit_choice(db, path)
     end
 
     # Deliver the picked path (stdout, or the wrapper's DOMA_CD_FILE),
