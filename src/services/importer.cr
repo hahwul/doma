@@ -121,21 +121,12 @@ module Doma
         db.clear_tx(cnn) if mode == Mode::Replace
 
         snapshot.entries.each do |entry|
-          # Classify before writing: was this canonical path already a
-          # row? The check runs on the transaction's own connection so a
-          # path that appears twice in one snapshot counts as added once,
-          # then updated. `add_tx` canonicalizes identically (it uses
-          # `Validator.canonicalize` when `validate_path` is false), so
-          # this lookup matches the row add_tx will touch.
           # Snapshots only ever hold absolute paths; a blank or relative
           # one would otherwise canonicalize against the importer's cwd.
           unless Doma::Validator.cwd_independent?(entry.path)
             raise Doma::ValidationError.new("path is not absolute: '#{entry.path}'")
           end
           abs = Doma::Validator.canonicalize(entry.path)
-          existed = !cnn.query_one?(
-            "SELECT 1 FROM directories WHERE path = ?", abs, as: Int32
-          ).nil?
 
           # Validate the entire snapshot entry before writing any part of it.
           ttls = {} of String => Int64?
@@ -149,7 +140,7 @@ module Doma
           # Register the path once, even for an untagged directory. A
           # snapshot from another machine may point to an absent path.
           now = Time.utc.to_unix
-          directory_id = db.upsert_directory_tx(cnn, abs, now)
+          directory_id, existed = db.upsert_directory_tx(cnn, abs, now)
           db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge) { |tag| ttls[tag] }
           existed ? (updated += 1) : (added += 1)
           if (remote = entry.remote.presence) && absent?(abs)
