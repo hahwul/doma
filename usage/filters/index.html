@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="description" content="Combine tags, exclusions and Git branches in list, status and run. Save a selection with pin or export it as a snapshot." />
+        <title>
+            Choosing directories - doma
+        </title>
+        <meta property="og:title" content="Choosing directories">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://doma.hahwul.com/usage/filters/">
+  <meta property="og:description" content="Combine tags, exclusions and Git branches in list, status and run. Save a selection with pin or export it as a snapshot.">
+  <meta property="og:image" content="https://doma.hahwul.com/images/og-default.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Choosing directories">
+  <meta name="twitter:description" content="Combine tags, exclusions and Git branches in list, status and run. Save a selection with pin or export it as a snapshot.">
+  <meta name="twitter:image" content="https://doma.hahwul.com/images/og-default.png">
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400..700;1,400..700&family=Atkinson+Hyperlegible+Mono:wght@400..700&display=swap"
+            rel="stylesheet"
+        />
+        <link
+            rel="icon"
+            type="image/png"
+            href="/icons/favicon-96x96.png"
+            sizes="96x96"
+        />
+        <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg" />
+        <link rel="shortcut icon" href="/icons/favicon.ico" />
+        <link
+            rel="apple-touch-icon"
+            sizes="180x180"
+            href="/icons/apple-touch-icon.png"
+        />
+        <meta name="apple-mobile-web-app-title" content="Doma" />
+        <meta name="base-url" content="https://doma.hahwul.com" />
+        <link rel="manifest" href="/icons/site.webmanifest" />
+
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark-dimmed.min.css"> <link rel="stylesheet" href="https://doma.hahwul.com/assets/css/01-variables.css?v=21059188">
+<link rel="stylesheet" href="https://doma.hahwul.com/assets/css/02-base.css?v=21059188">
+<link rel="stylesheet" href="https://doma.hahwul.com/assets/css/03-layout.css?v=21059188">
+<link rel="stylesheet" href="https://doma.hahwul.com/assets/css/04-content.css?v=21059188">
+<link rel="stylesheet" href="https://doma.hahwul.com/assets/css/05-components.css?v=21059188">
+<link rel="stylesheet" href="https://doma.hahwul.com/assets/css/06-responsive.css?v=21059188">
+<link rel="stylesheet" href="https://doma.hahwul.com/assets/css/07-landing.css?v=21059188">
+        <script defer src="https://cdn.jsdelivr.net/npm/fuse.js@7.0.0/dist/fuse.min.js"></script>
+    </head>
+    <body data-section="usage">
+<header class="docs-header">
+  <button class="mobile-menu-btn" aria-label="Toggle navigation">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h12"/></svg>
+  </button>
+  <a href="https://doma.hahwul.com/" class="logo" aria-label="doma home">
+    <img src="/images/board-mark.png" alt="" width="44" height="44" />
+    <span class="wordmark">doma</span>
+  </a>
+  <nav>
+    <a href="https://doma.hahwul.com/start/">Start</a>
+    <a href="https://doma.hahwul.com/usage/" class="active">Usage</a>
+    <a href="https://doma.hahwul.com/reference/">Reference</a>
+    <a href="https://doma.hahwul.com/ai/">AI agents</a>
+  </nav>
+  <div class="header-right">
+    <div class="docs-search" data-search>
+      <input type="search" class="docs-search-input" placeholder="Search docs…" aria-label="Search docs" autocomplete="off" spellcheck="false">
+      <div class="docs-search-results" role="listbox" hidden></div>
+    </div>
+    <a href="https://github.com/hahwul/doma" class="github-link" target="_blank" rel="noopener" aria-label="GitHub">
+      <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+    </a>
+  </div>
+</header>
+<div class="docs-container">
+  <aside class="docs-sidebar">
+  
+  <div class="sidebar-section">
+    <div class="sidebar-title">Start</div>
+    <ul class="sidebar-links">
+      
+      
+      <li><a href="https://doma.hahwul.com/start/">Overview</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/start/installation/">Installation</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/start/quickstart/">Quickstart</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/start/shell-integration/">Shell integration</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/start/concepts/">Concepts</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/start/comparison/">Comparison</a></li>
+      
+      
+    </ul>
+  </div>
+  
+  <div class="sidebar-section">
+    <div class="sidebar-title">Usage</div>
+    <ul class="sidebar-links">
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/">Overview</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/tagging/">Tagging directories</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/filters/" class="active">Choosing directories</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/navigation/">Navigation</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/ttl-and-marks/">TTL &amp; marks</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/run/">Bulk run</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/status/">Git status</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/search-and-stats/">Search &amp; stats</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/pipelines/">Pipelines</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/snapshots/">Snapshots</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/usage/recipes/">Recipes</a></li>
+      
+      
+    </ul>
+  </div>
+  
+  <div class="sidebar-section">
+    <div class="sidebar-title">Reference</div>
+    <ul class="sidebar-links">
+      
+      
+      <li><a href="https://doma.hahwul.com/reference/">Overview</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/reference/commands/">Commands</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/reference/config/">Configuration</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/reference/env/">Environment</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/reference/troubleshooting/">Troubleshooting</a></li>
+      
+      
+    </ul>
+  </div>
+  
+  <div class="sidebar-section">
+    <div class="sidebar-title">AI agents</div>
+    <ul class="sidebar-links">
+      
+      
+      <li><a href="https://doma.hahwul.com/ai/">Overview</a></li>
+      
+      
+      
+      <li><a href="https://doma.hahwul.com/ai/skill/">AI skill</a></li>
+      
+      
+    </ul>
+  </div>
+  
+</aside>
+  <main class="docs-main no-toc">
+    <h1>Choosing directories</h1>
+    <blockquote>
+<p>These examples use features introduced in v0.7.0. <a href="../../start/installation/#verify-the-install">Check your installation</a> or <a href="../../start/installation/#from-source">build from source</a> if a command or flag is missing.</p>
+</blockquote>
+<p>Suppose you want to test work projects tagged <code>rust</code> or <code>web</code>, skip archived projects, and stay on <code>main</code>. Start with the paths.</p>
+<pre><code class="language-bash hljs">doma list -t work --any-tag rust,web -x archived --branch main --paths
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Tags on the directory</th>
+<th>Current branch</th>
+<th>Selected?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>work</code>, <code>rust</code></td>
+<td><code>main</code></td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>work</code>, <code>rust</code>, <code>web</code></td>
+<td><code>main</code></td>
+<td>Yes, once</td>
+</tr>
+<tr>
+<td><code>work</code>, <code>web</code>, <code>archived</code></td>
+<td><code>main</code></td>
+<td>No, excluded by <code>-x</code></td>
+</tr>
+<tr>
+<td><code>web</code></td>
+<td><code>main</code></td>
+<td>No, missing <code>work</code></td>
+</tr>
+<tr>
+<td><code>work</code>, <code>rust</code></td>
+<td><code>feature/login</code></td>
+<td>No, different branch</td>
+</tr>
+</tbody>
+</table>
+<h2 id="combine-filters">Combine filters</h2>
+<ul>
+<li><strong>Require all</strong> with <code>-t rust,web</code> or <code>-t rust -t web</code>. Both tags must be present.</li>
+<li><strong>Require at least one</strong> with <code>--any-tag rust,web</code>. Pass this option once. It accepts literal tag names only.</li>
+<li><strong>Exclude any</strong> with <code>-x archived,paused</code> or <code>-x archived -x paused</code>. Either tag removes the directory even if it matches every other filter.</li>
+<li><strong>Check the current branch</strong> with <code>--branch main</code>. Pass one branch name per command. The name must match exactly, including case. Git must be on <code>PATH</code>. Missing directories, non-repositories and detached worktrees drop out. doma never checks out a branch or fetches for this filter.</li>
+</ul>
+<p>By default, only active tags count. Use <code>list --include-expired</code> to inspect expired tags. Quote <a href="../search-and-stats/#glob-filtering-on-tags">glob patterns</a> so your shell passes them to doma.</p>
+<h2 id="which-commands-accept-each-filter">Which commands accept each filter?</h2>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Tags and globs in <code>-t</code> / <code>-x</code></th>
+<th>Dynamic sets in <code>-t</code> / <code>-x</code></th>
+<th><code>--any-tag</code></th>
+<th><code>--branch</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../search-and-stats/">list</a></td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../status/">status</a></td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../run/">run</a></td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../ttl-and-marks/#save-a-selection-with-pin">pin</a></td>
+<td>Yes</td>
+<td>Yes</td>
+<td>No</td>
+<td>No</td>
+</tr>
+<tr>
+<td><a href="../snapshots/#export-selected-directories">export</a></td>
+<td>Yes</td>
+<td>No</td>
+<td>No</td>
+<td>No</td>
+</tr>
+</tbody>
+</table>
+<p>A bare word in <code>list</code> searches paths, basenames and tags. In <code>status</code> and <code>run</code>, you can supply one positional tag, glob or <a href="../run/#dynamic-sets">dynamic set</a>. For example, <code>doma list -t work</code> and <code>doma status work</code> use the same tag filter.</p>
+<p><code>list</code> and <code>status</code> can filter by branch alone. <code>run</code> needs a positional selector, <code>-t</code> or <code>--any-tag</code>. Check the working trees and preview the command.</p>
+<pre><code class="language-bash hljs">doma status work --any-tag rust,web -x archived --branch main
+doma run work --any-tag rust,web -x archived --branch main --dry-run -- make <span class="hljs-built_in">test</span>
+</code></pre>
+<p>Once the paths look right, run the tests.</p>
+<pre><code class="language-bash hljs">doma run work --any-tag rust,web -x archived --branch main -- make <span class="hljs-built_in">test</span>
+</code></pre>
+<p>Each invocation evaluates the filters again. See <a href="../run/#limit-a-run-to-a-git-branch">branch checks during a run</a> for what happens if a worktree changes while waiting.</p>
+<h2 id="keep-the-failures">Keep the failures</h2>
+<p>If the run reports failures, check <code>doma list -t @failed --paths</code>. A preview or a run with no targets leaves the previous list intact. Choose an unused tag name and save the selection before starting another run. The export below runs only if <code>pin</code> succeeds.</p>
+<pre><code class="language-bash hljs">doma pin retry/tests -t @failed --ttl 1d <span class="hljs-operator">&amp;&amp;</span>
+  doma <span class="hljs-built_in">export</span> -t retry/tests -o failures.json
+</code></pre>
+<p>If <code>pin</code> reports a name conflict, use a fresh tag name in <code>pin</code>, <code>export</code> and the retry below. The existing tag may refer to different projects.</p>
+<p>The file contains every active tag and expiration on each selected directory. After a successful save, pass the branch filter again to retry on the original branch.</p>
+<pre><code class="language-bash hljs">doma run retry/tests --branch main -- make <span class="hljs-built_in">test</span>
+</code></pre>
+
+    <footer class="docs-footer">
+      <div class="footer-mark">
+        <a href="https://www.hahwul.com" target="_blank" rel="noopener" aria-label="hahwul">
+          <span class="hahwul-img" role="img" aria-label="hahwul"></span>
+        </a>
+        <p class="footer-love">Built with Love</p>
+      </div>
+    </footer>
+  </main>
+  
+</div>
+
+<script src="https://doma.hahwul.com/assets/js/board.js?v=21059188"></script>
+<script src="https://doma.hahwul.com/assets/js/search.js?v=21059188"></script>
+<script>
+  (function () {
+    var btn = document.querySelector(".mobile-menu-btn");
+    var sidebar = document.querySelector(".docs-sidebar");
+    if (!btn || !sidebar) return;
+    var overlay = document.createElement("div");
+    overlay.className = "sidebar-overlay";
+    document.body.appendChild(overlay);
+    function toggle(open) {
+      sidebar.classList.toggle("is-open", open);
+      overlay.classList.toggle("is-visible", open);
+    }
+    btn.addEventListener("click", function () {
+      toggle(!sidebar.classList.contains("is-open"));
+    });
+    overlay.addEventListener("click", function () {
+      toggle(false);
+    });
+  })();
+</script>
+</body>
+</html>
