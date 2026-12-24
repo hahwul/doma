@@ -110,7 +110,7 @@ module Doma
       updated = 0
       skipped = 0
       skipped_messages = [] of String
-      clonable = [] of {String, String}
+      clonable = {} of String => String
 
       # Single transaction for the whole import — clear + every add — so
       # `--replace` can't half-wipe the database when a later entry fails.
@@ -142,8 +142,8 @@ module Doma
           directory_id, existed = db.register_directory_tx(cnn, abs, now)
           db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge) { |tag| ttls[tag] }
           existed ? (updated += 1) : (added += 1)
-          if (remote = entry.remote.presence) && absent?(abs)
-            clonable << {abs, remote}
+          if (remote = entry.remote.presence) && !clonable.has_key?(abs) && absent?(abs)
+            clonable[abs] = remote
           end
         rescue ex : Doma::ValidationError
           if mode == Mode::Replace
@@ -164,7 +164,7 @@ module Doma
       skipped_messages.each { |msg| Doma::Logger.warn msg }
 
       # The same path listed twice is still one clone.
-      Result.new(added + updated, skipped, mode == Mode::Replace, added, updated, clonable.uniq(&.[0]))
+      Result.new(added + updated, skipped, mode == Mode::Replace, added, updated, clonable.to_a)
     end
 
     # Exports normally contain one tag per value. Keep the legacy
