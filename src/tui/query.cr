@@ -83,18 +83,35 @@ module Doma
         return entries if query.empty?
         # NFC both sides: macOS paths come back decomposed (NFD), typed
         # queries composed, and the two never compare equal otherwise.
-        q = query.unicode_normalize(:nfc).downcase
-        entries.select { |entry| contains?(entry, q) }
+        term = Substring.new(query)
+        entries.select { |entry| term.matches?(entry) }
       end
 
-      # A query can span the separator between displayed tags. Only
-      # build that display string when a space or '#' could matter.
-      def contains?(entry : Entry, normalized : String) : Bool
-        return true if entry.path.unicode_normalize(:nfc).downcase.includes?(normalized)
-        if normalized.includes?(' ') || normalized.includes?('#')
-          entry.tags.join(' ') { |t| "##{t}" }.unicode_normalize(:nfc).downcase.includes?(normalized)
-        else
-          entry.tags.any?(&.unicode_normalize(:nfc).downcase.includes?(normalized))
+      struct Substring
+        @term : String
+        @prefix : String?
+
+        def initialize(query : String)
+          @term = Entry.search_text(query)
+          @join = @term.includes?(' ')
+          @prefix = @term.byte_slice(1..) if !@join && @term.starts_with?('#')
+        end
+
+        def matches?(entry : Entry) : Bool
+          return true if Entry.search_text(entry.path).includes?(@term)
+          # Only a space can bridge two displayed tags. A leading
+          # hash matches the start of an individual tag label.
+          if @join
+            labels = entry.tags.join(' ') { |tag| "##{tag}" }
+            Entry.search_text(labels).includes?(@term)
+          elsif prefix = @prefix
+            entry.tags.any? do |tag|
+              text = Entry.search_text(tag)
+              text.starts_with?(prefix) || text.includes?(@term)
+            end
+          else
+            entry.tags.any? { |tag| Entry.search_text(tag).includes?(@term) }
+          end
         end
       end
 
