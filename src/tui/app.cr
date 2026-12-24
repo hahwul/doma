@@ -335,7 +335,7 @@ module Doma
         marker = selected ? '▌' : ' '
         @termisu.set_cell(0, y, marker, fg: Termisu::Color.cyan, attr: base)
 
-        hint = scored.entry.tags.empty? ? "" : Text.sanitize(scored.entry.tags.map { |t| "##{t}" }.join(" "))
+        hint = Text.sanitize(Text.tag_hint(scored.entry.tags, @width))
         hint_room = Text.tag_hint_width(hint, @width)
         label_limit = @width - (hint_room.zero? ? 1 : hint_room + 3)
 

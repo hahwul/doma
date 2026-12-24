@@ -17,11 +17,35 @@ module Doma
         Termisu::UnicodeWidth.codepoint_width(c.ord).to_i
       end
 
+      # Each label takes at least one cell for its hash, plus a
+      # separating space. Never join tags beyond the visible prefix.
+      def tag_hint(tags : Array(String), columns : Int32) : String
+        return "" if tags.empty?
+        limit = tag_hint_limit(columns)
+        String.build do |io|
+          tags.each_with_index do |tag, i|
+            break if i * 2 >= limit
+            io << ' ' unless i.zero?
+            io << '#' << tag
+          end
+        end
+      end
+
       def tag_hint_width(text : String, columns : Int32) : Int32
+        limit = tag_hint_limit(columns)
+        width = 0
+        text.each_char do |char|
+          width += char_width(char)
+          return limit if width >= limit
+        end
+        width
+      end
+
+      private def tag_hint_limit(columns : Int32) : Int32
         preferred = (columns // 3).clamp(8, 60)
         # Leave two columns for the marker, four for the path, and three for the gap.
         available = Math.max(columns - 9, 0)
-        Math.min(display_width(text), Math.min(preferred, available))
+        Math.min(preferred, available)
       end
 
       def tag_prompt(columns : Int32) : String
