@@ -103,16 +103,17 @@ module Doma::CLI
       end
 
       puts ""
-      render_paths(label.call("Recent:"), "(none)", stats.recent.map { |r| {r[:path], r[:created_at]} }, color)
+      render_paths(label.call("Recent:"), "(none)", stats.recent, color) { |row| row[:created_at] }
       puts ""
-      render_paths(label.call("Most used:"), "(run `doma cd` to start tracking)", stats.most_used.map { |r| {r[:path], r[:last_used_at]} }, color)
+      render_paths(label.call("Most used:"), "(run `doma cd` to start tracking)", stats.most_used, color) { |row| row[:last_used_at] }
     end
 
-    private def render_paths(heading : String, empty_note : String, rows : Array({String, Int64}), color : Bool)
+    private def render_paths(heading : String, empty_note : String, rows, color : Bool, &)
       return puts("#{heading} #{empty_note}") if rows.empty?
       puts heading
-      rows.each do |(path, at)|
-        shown = Doma::TUI::Text.sanitize(path)
+      rows.each do |row|
+        at = yield row
+        shown = Doma::TUI::Text.sanitize(row[:path])
         puts "  #{Doma::TimeFormatter.absolute(at)}  #{color ? shown.colorize(:cyan).to_s : shown}"
       end
     end
