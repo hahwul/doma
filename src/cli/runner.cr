@@ -213,7 +213,7 @@ module Doma
         {"stats", "Top tags + recently added paths"},
         {"status [<tag>]", "Git status across tagged repos (--dirty, --json)"},
         {"run <tag> -- <cmd>", "Run a command in every tagged directory"},
-        {"export", "Dump the database (--json | --yaml, --portable)"},
+        {"export", "Export all or selected paths (-t / -x, --json | --yaml, --portable)"},
         {"import <file>", "Load a snapshot (--merge | --replace, --clone)"},
         {"setup <action>", "install / init / completion — see `doma setup --help`"},
         {"doctor", "Check the install (paths, config, DB)"},

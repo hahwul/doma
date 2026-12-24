@@ -2,6 +2,7 @@ require "json"
 require "yaml"
 require "../db/database"
 require "../utils/validator"
+require "../utils/tag_glob"
 require "./git_detector"
 
 module Doma
@@ -59,7 +60,27 @@ module Doma
       Yaml
     end
 
-    private def each_entry(db : Doma::Database, &)
+    record Filter, includes : Array(String), excludes : Array(String) do
+      def matches?(entry : Snapshot::Entry) : Bool
+        TagGlob.satisfy?(entry.tags, includes, excludes)
+      end
+    end
+
+    # Apply the selector to the complete set of live tags for each path.
+    # Keep all its tags and deadlines together in the same SQLite read.
+    private def each_entry(db : Doma::Database, filter : Filter?, &)
+      matched = false
+      each_snapshot_entry(db) do |entry|
+        next if filter && !filter.matches?(entry)
+        matched = true
+        yield entry
+      end
+      if filter && !matched
+        raise NotFoundError.new("no directories match the export filters")
+      end
+    end
+
+    private def each_snapshot_entry(db : Doma::Database, &)
       current = nil
       db.each_snapshot_row do |(path, basename, tag, expires_at)|
         entry = current
@@ -80,9 +101,9 @@ module Doma
     # `portable` makes the snapshot survive a different machine or user:
     # paths under the home directory are written `~/…` (which import has
     # always accepted) and git repos carry their `origin` URL.
-    def build(db : Doma::Database, portable : Bool = false) : Snapshot
+    def build(db : Doma::Database, portable : Bool = false, filter : Filter? = nil) : Snapshot
       entries = [] of Snapshot::Entry
-      each_entry(db) { |entry| entries << entry }
+      each_entry(db, filter) { |entry| entries << entry }
 
       # Finish the read before running any potentially slow git probes.
       if portable
@@ -97,52 +118,63 @@ module Doma
       Snapshot.new(entries)
     end
 
-    def write(db : Doma::Database, format : Format, io : IO, portable : Bool = false)
+    def write(db : Doma::Database, format : Format, io : IO, portable : Bool = false, filter : Filter? = nil)
+      snapshot = build(db, portable, filter) if portable
       case format
       in Format::Json
-        if portable
-          build(db, portable).to_json(io)
-        else
-          # Keep only the current directory while reading one SQLite
-          # snapshot. Use the same entry serializer as portable exports.
-          JSON.build(io) do |json|
-            json.object do
-              json.field "version", Snapshot::SCHEMA_VERSION
-              json.field "generated_at", Time.utc.to_unix
-              json.field "entries" do
-                json.array { each_entry(db, &.to_json(json)) }
-              end
-            end
-          end
+        JSON.build(io) do |json|
+          write_entries(db, json, snapshot, filter) { |entry| entry.to_json(json) }
+          json.end_array
+          json.end_object
         end
         io << '\n'
       in Format::Yaml
-        write_yaml(db, io, portable)
-      end
-    end
-
-    # Object#to_yaml builds a node tree for the entire document. Limit
-    # that tree to one entry, keeping the standard field and quoting rules.
-    private def write_yaml(db : Doma::Database, io : IO, portable : Bool)
-      snapshot = build(db, portable) if portable
-      YAML.build(io) do |yaml|
-        yaml.mapping do
-          yaml.scalar "version"
-          yaml.scalar Snapshot::SCHEMA_VERSION
-          yaml.scalar "generated_at"
-          yaml.scalar Time.utc.to_unix
-          yaml.scalar "entries"
-          yaml.sequence do
-            if snapshot
-              snapshot.entries.each { |entry| emit_entry(yaml, entry) }
-            else
-              each_entry(db) { |entry| emit_entry(yaml, entry) }
-            end
-          end
+        YAML.build(io) do |yaml|
+          write_entries(db, yaml, snapshot, filter) { |entry| emit_entry(yaml, entry) }
+          yaml.end_sequence
+          yaml.end_mapping
         end
       end
     end
 
+    # Wait for the first match before emitting a header. A filtered miss
+    # leaves stdout empty and aborts the atomic file write. An unfiltered
+    # empty database still exports a valid snapshot with an empty array.
+    private def write_entries(db, builder, snapshot, filter, &)
+      if snapshot
+        start_entries(builder)
+        snapshot.entries.each { |entry| yield entry }
+      else
+        started = false
+        each_entry(db, filter) do |entry|
+          start_entries(builder) unless started
+          started = true
+          yield entry
+        end
+        start_entries(builder) unless started
+      end
+    end
+
+    private def start_entries(json : JSON::Builder)
+      json.start_object
+      json.field "version", Snapshot::SCHEMA_VERSION
+      json.field "generated_at", Time.utc.to_unix
+      json.string "entries"
+      json.start_array
+    end
+
+    private def start_entries(yaml : YAML::Builder)
+      yaml.start_mapping
+      yaml.scalar "version"
+      yaml.scalar Snapshot::SCHEMA_VERSION
+      yaml.scalar "generated_at"
+      yaml.scalar Time.utc.to_unix
+      yaml.scalar "entries"
+      yaml.start_sequence
+    end
+
+    # Limit the YAML node tree to one entry, keeping the standard field
+    # and quoting rules.
     private def emit_entry(yaml : YAML::Builder, entry : Snapshot::Entry)
       nodes = YAML::Nodes::Builder.new
       entry.to_yaml(nodes)

@@ -17,7 +17,7 @@ weight = 1
 | `info [<path>]` | Show one entry's details (tags, TTLs, last-used). Defaults to cwd. |
 | `stats` | Top tags + recently added/used paths. |
 | `run <tag> -- <cmd>` | Run a command in every tagged directory. |
-| `export` | Dump the database (JSON or YAML). |
+| `export` | Export all or selected directories (JSON or YAML). |
 | `import <file>` | Load a snapshot (`--merge` or `--replace`). |
 | `trash <action>` | Recover from `rm` or empty the soft-delete store. |
 | `config <action>` | Read or write `config.yml` keys from the CLI. |
@@ -150,9 +150,11 @@ Reports each tagged directory's git working-tree state — branch, ahead/behind 
 ## `export` / `import`
 
 ```
-doma export [--json | --yaml] [--portable] [-o FILE]
+doma export [-t TAG ...] [-x TAG ...] [--json | --yaml] [--portable] [-o FILE]
 doma import <file> [--merge | --replace] [--clone] [-n | --dry-run] [-y | --yes]
 ```
+
+Use `-t` to require tags and `-x` to exclude matching directories. Export keeps all active tags on the selected directories. See [Export selected directories](../../usage/snapshots/#export-selected-directories).
 
 `--replace` without `--yes` requires a TTY confirmation.
 
