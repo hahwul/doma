@@ -75,16 +75,15 @@ module Doma::CLI
           puts
           return
         end
-        # Only the tree needs to retain the visible summaries.
-        tags = [] of Doma::Database::TagSummary
+        tree = TreeNode.new if tree_mode
         hidden = 0
         any = false
         db.each_tag_summary(check_name: !show_all) do |tag, is_name|
           any = true
           if is_name
             hidden += 1
-          elsif tree_mode
-            tags << tag
+          elsif root = tree
+            root.add(tag)
           else
             puts "#{tag.name}\t#{tag.count}"
           end
@@ -94,7 +93,7 @@ module Doma::CLI
           return
         end
 
-        render_tree(tags) if tree_mode
+        tree.try { |root| render_tree(root) }
         if hidden > 0 && !Doma::Logger.quiet?
           STDERR.puts "(#{hidden} name #{hidden == 1 ? "tag" : "tags"} hidden: one directory each, same as its basename; --all shows them)"
         end
@@ -110,6 +109,14 @@ module Doma::CLI
       getter children = {} of String => TreeNode
       getter leaves = [] of Doma::Database::TagSummary
 
+      def add(tag : Doma::Database::TagSummary)
+        node = self
+        if tag.name.includes?('/')
+          tag.name.split('/')[0...-1].each { |seg| node = node.children[seg] ||= TreeNode.new }
+        end
+        node.leaves << tag
+      end
+
       # Sum of every leaf below this node, regardless of depth. Used for
       # the bracketed group-total in the rendered header.
       def total_count : Int64
@@ -118,24 +125,9 @@ module Doma::CLI
       end
     end
 
-    private def render_tree(tags : Array(Doma::Database::TagSummary))
+    private def render_tree(root : TreeNode)
       color = Doma::Logger.color_enabled?
-      root = TreeNode.new
-      flat = [] of Doma::Database::TagSummary
-
-      tags.each do |t|
-        if t.name.includes?('/')
-          # Walk/create the parent segments; the last segment is the leaf.
-          # A bare `work` can coexist with `work/proj` — leaves and
-          # children render as siblings.
-          node = root
-          t.name.split('/')[0...-1].each { |seg| node = node.children[seg] ||= TreeNode.new }
-          node.leaves << t
-        else
-          flat << t
-        end
-      end
-
+      flat = root.leaves
       sorted_groups = root.children.keys.sort!
       sorted_groups.each_with_index do |prefix, idx|
         node = root.children[prefix]
