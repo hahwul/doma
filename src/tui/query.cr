@@ -35,6 +35,7 @@ module Doma
       # Only visible rows need a Scored wrapper in that case.
       struct Results
         include Indexable(Scored)
+        @scores : Array(Scored)?
 
         def initialize(@entries : Array(Entry), query : String)
           @scores = Query.filter(@entries, Query.parse(query)) unless query.empty?

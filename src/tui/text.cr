@@ -24,7 +24,7 @@ module Doma
         limit = tag_hint_limit(columns)
         String.build do |io|
           tags.each_with_index do |tag, i|
-            break if i * 2 >= limit
+            break if i * 2 > limit
             io << ' ' unless i.zero?
             io << '#' << tag
           end
