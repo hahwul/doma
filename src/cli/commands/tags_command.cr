@@ -109,19 +109,24 @@ module Doma::CLI
       getter children = {} of String => TreeNode
       getter leaves = [] of Doma::Database::TagSummary
 
+      getter total_count = 0_i64
+
       def add(tag : Doma::Database::TagSummary)
         node = self
         if tag.name.includes?('/')
-          tag.name.split('/')[0...-1].each { |seg| node = node.children[seg] ||= TreeNode.new }
+          tag.name.split('/')[0...-1].each { |seg| node = node.child(seg, tag.count) }
         end
         node.leaves << tag
       end
 
-      # Sum of every leaf below this node, regardless of depth. Used for
-      # the bracketed group-total in the rendered header.
-      def total_count : Int64
-        sub = @children.each_value.sum(&.total_count)
-        sub + @leaves.sum(&.count)
+      protected def child(segment : String, count : Int64) : TreeNode
+        node = @children[segment] ||= TreeNode.new
+        node.increment(count)
+        node
+      end
+
+      protected def increment(count : Int64)
+        @total_count += count
       end
     end
 
