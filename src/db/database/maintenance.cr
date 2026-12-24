@@ -14,19 +14,8 @@ class Doma::Database
     count
   end
 
-  # Returns entries whose registered path no longer exists on disk.
-  # `Dir.exists?` rather than `File.exists?` because we explicitly
-  # store directories — a path that's been replaced by a regular file
-  # is just as broken for our purposes.
-  #
-  # We pull only the columns the prune/list-check display actually
-  # needs (id, short_id, path, basename) and pass an empty tag list
-  # to `Entry.new`. The previous implementation went through the full
-  # `directories()` query whose GROUP_CONCAT subquery hydrates every
-  # active tag for every directory — wasted work since the only
-  # caller (`prune --gone`) prints just the path. At 10k rows the
-  # cheap variant is roughly 2× faster, and the saved work scales
-  # linearly with tag fanout.
+  # Callers that need Entry values get directory metadata but no tags.
+  # Prune selects narrower identities through missing_targets below.
   def dead_paths : Array(Entry)
     missing = [] of Entry
     @db.query_each("SELECT path, id, short_id, basename FROM directories") do |row|

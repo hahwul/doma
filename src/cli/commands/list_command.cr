@@ -217,9 +217,10 @@ module Doma::CLI
         missing = 0
         count_missing = !paths_only && !json_mode && !check_existence && !Doma::Logger.quiet?
         color = !json_mode && !paths_only && Doma::Logger.color_enabled?
-        db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
+        cutoff = now unless count_hidden || include_expired
+        db.each_listing(tag_in.first?, by, paths: failed.scope, active_at: cutoff) do |row|
           next unless failed.matches?(row.path)
-          entry = include_expired ? row : row.active_at(now)
+          entry = count_hidden ? row.active_at(now) : row
           matches = filter.matches?(entry)
           if count_hidden && (expired = row.tags.size - entry.tags.size) > 0
             if !dynamic
@@ -238,13 +239,7 @@ module Doma::CLI
 
           written = true
           missing += 1 if count_missing && gone?(entry.path)
-          if groups
-            collect_group(groups, entry, json_mode, paths_only, check_existence, color)
-          elsif paths_only
-            STDOUT << entry.path << sep
-          else
-            puts render_row(entry, check_existence, color)
-          end
+          output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
         end
 
         if git_sets || pick_mode
@@ -263,13 +258,7 @@ module Doma::CLI
           end
           entries.each do |entry|
             missing += 1 if count_missing && gone?(entry.path)
-            if groups
-              collect_group(groups, entry, json_mode, paths_only, check_existence, color)
-            elsif paths_only
-              STDOUT << entry.path << sep
-            else
-              puts render_row(entry, check_existence, color)
-            end
+            output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
           end
         end
 
@@ -315,7 +304,16 @@ module Doma::CLI
       end
     end
 
-    private def collect_group(groups, entry, json_mode, paths_only, check_existence, color)
+    # Ungrouped JSON is written directly inside its array.
+    private def output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
+      unless groups
+        if paths_only
+          STDOUT << entry.path << sep
+        else
+          puts render_row(entry, check_existence, color)
+        end
+        return
+      end
       if paths_only
         groups.add_path(entry)
       elsif json_mode

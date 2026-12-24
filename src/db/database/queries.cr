@@ -166,12 +166,12 @@ class Doma::Database
   # transaction to capture the exact tags and TTLs sent to the trash.
   private def each_tagged_entry(source, scope, args, order, active_at : Int64? = nil, &)
     current = nil
-    expiry = active_at ? " AND (dt.expires_at IS NULL OR dt.expires_at > ?)" : ""
+    expiry_filter = active_at ? " AND (dt.expires_at IS NULL OR dt.expires_at > ?)" : ""
     bindings = active_at ? [active_at] + args : args
     source.query_each(<<-SQL, args: bindings) do |row|
       SELECT d.id, t.name, dt.expires_at, d.short_id, d.path, d.basename, d.created_at, d.last_used_at
       FROM directories d
-      LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry}
+      LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry_filter}
       LEFT JOIN tags t ON t.id = dt.tag_id
       #{scope}
       #{order}, t.name
@@ -295,14 +295,11 @@ class Doma::Database
 
   # Full entries for callers that also need the active tags.
   def directories_by_short_id_prefix(prefix : String) : Array(Entry)
-    # Keep LIKE's wildcard and escape behavior for non-ID inputs.
-    hex = prefix.matches?(/\A[0-9a-fA-F]+\z/)
-    predicate = hex ? "GLOB ?" : "LIKE ? ESCAPE '\\'"
-    pattern = hex ? "#{prefix.downcase}*" : "#{prefix}%"
-    @db.query_all(<<-SQL, pattern) do |row|
+    # Preserve LIKE for legacy mixed-case IDs and escaped prefixes.
+    @db.query_all(<<-SQL, "#{prefix}%") do |row|
       SELECT #{ENTRY_COLUMNS}, #{TAGS_GROUP_CONCAT_ACTIVE}
       FROM directories d
-      WHERE d.short_id #{predicate}
+      WHERE d.short_id LIKE ? ESCAPE '\\'
       ORDER BY d.short_id
       SQL
       build_entry(row.read(*ENTRY_ROW))

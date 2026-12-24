@@ -143,8 +143,8 @@ class Doma::Database
         placeholders = Sql.placeholders_for(batch.size)
         if report && batch.size > 1
           cnn.query_each(<<-SQL, directory_id, args: batch) do |row|
-            SELECT name FROM tags WHERE id IN (
-              SELECT tag_id FROM directory_tags WHERE directory_id = ?
+            SELECT name FROM tags WHERE EXISTS (
+              SELECT 1 FROM directory_tags WHERE directory_id = ? AND tag_id = tags.id
             ) AND name IN (#{placeholders})
             SQL
             report << row.read(String)
