@@ -362,11 +362,13 @@ module Doma::CLI
     private def emit_text(entries : Array(Doma::Entry), group_by_tag : Bool, check_existence : Bool, hidden : Int64)
       color = Doma::Logger.color_enabled?
       if group_by_tag
-        group_entries_by_tag(entries).each do |(tag_key, group)|
+        groups = Groups.new
+        entries.each { |entry| groups.add(entry.tags, render_row(entry, check_existence, color)) }
+        groups.each do |tag_key, group|
           header = tag_key.empty? ? "(no tags)" : "##{tag_key}"
           header = header.colorize(:yellow).bold.to_s if color
           puts header
-          group.each { |e| puts "  #{render_row(e, check_existence, color)}" }
+          group.each { |row| STDOUT << "  " << row << '\n' }
         end
       else
         entries.each { |e| puts render_row(e, check_existence, color) }
@@ -537,27 +539,6 @@ module Doma::CLI
       else
         query ? "no matches for '#{query}'" : "no directories registered"
       end
-    end
-
-    # Bucket entries by tag name. An entry with N tags lands in N
-    # buckets — the `--by tag` view is meant to show *every* tag's
-    # contents, not pick a primary. Untagged entries collect under the
-    # empty-string key so they can render under a "(no tags)" header
-    # at the end.
-    private def group_entries_by_tag(entries : Array(Doma::Entry)) : Array({String, Array(Doma::Entry)})
-      buckets = {} of String => Array(Doma::Entry)
-      entries.each do |e|
-        if e.tags.empty?
-          (buckets[""] ||= [] of Doma::Entry) << e
-        else
-          e.tags.each { |t| (buckets[t] ||= [] of Doma::Entry) << e }
-        end
-      end
-      ordered = buckets.keys.reject(&.empty?).sort!.map { |k| {k, buckets[k]} }
-      if untagged = buckets[""]?
-        ordered << {"", untagged}
-      end
-      ordered
     end
 
     # Shared row formatter for the default (non-paths, non-json) output.
