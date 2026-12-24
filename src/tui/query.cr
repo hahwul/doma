@@ -147,17 +147,11 @@ module Doma
 
         # Match the same NFC path the TUI draws, including on macOS.
         path = entry.path.unicode_normalize(:nfc)
-        first = patterns.first.score(path, positions)
-        return unless first
-
-        # One term already has sorted, distinct positions. Reuse its array
-        # and only merge highlights when there are additional terms.
-        total = first.score
-        (1...patterns.size).each do |i|
-          match = patterns[i].score(path)
-          return unless match
-          total += match.score
-          positions.concat(match.positions)
+        total = 0
+        patterns.each do |pattern|
+          score = pattern.append_score(path, positions)
+          return unless score
+          total += score
         end
         positions.uniq!.sort! if patterns.size > 1
         Scored.new(entry, total, positions)
