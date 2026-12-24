@@ -576,7 +576,10 @@ module Doma::CLI
       lines << ""
 
       # -t/--tag value completion, only where the command takes it.
-      lines << "complete -c doma -n '__fish_seen_subcommand_from #{cmds_with_flag("--any-tag")}' -l any-tag -x -a '(command doma tags --names 2>/dev/null)' -d 'any literal tag'"
+      lines << "function __doma_literal_tags"
+      lines << "    command doma tags --names 2>/dev/null"
+      lines << "end"
+      lines << "complete -c doma -n '__fish_seen_subcommand_from #{cmds_with_flag("--any-tag")}' -l any-tag -x -a '(__fish_complete_list , __doma_literal_tags)' -d 'any literal tag'"
       lines << "complete -c doma -n '__fish_seen_subcommand_from #{cmds_with_flag("--tag")}' -s t -l tag -x -a '(command doma tags --names 2>/dev/null)' -d 'tag'"
       lines << "complete -c doma -n '__fish_seen_subcommand_from #{cmds_with_flag("--exclude")}' -s x -l exclude -x -a '(command doma tags --names 2>/dev/null)' -d 'exclude tag'"
       # `@sets` next to tags wherever the selector takes them.

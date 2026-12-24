@@ -21,7 +21,7 @@ module Doma::CLI
           includes.concat(Doma::Validator.split_tag_flag!(t))
         end
         p.on("-x TAG", "--exclude=TAG", "Exclude a tag, glob or dynamic set (repeatable)") do |t|
-          excludes.concat(Doma::Validator.split_tag_flag!(t, "-x"))
+          excludes.concat(SweepArgs.exclusions!(t))
         end
         p.on("--ttl DUR", "Expire after DUR (default: 7d)") { |dur| ttl = Doma::Duration.parse_seconds!(dur) }
         p.on("-n", "--dry-run", "Preview matching paths without creating the tag") { dry_run = true }
@@ -42,14 +42,9 @@ module Doma::CLI
       raise Doma::ValidationError.new("pin requires one new tag name") unless positional.size == 1
       name = Doma::Validator.tag!(positional.first)
       raise Doma::ValidationError.new("pin requires at least one selector (-t TAG)") if includes.empty?
-      (includes + excludes).each { |pattern| Doma::TagGlob.validate!(pattern) }
+      includes.each { |pattern| Doma::TagGlob.validate_selector!(pattern) unless pattern.starts_with?('@') }
 
-      db = if dry_run && !File.exists?(Doma::Config.db_path)
-             Doma::Database.open_memory
-           else
-             Doma::Database.open
-           end
-      begin
+      Doma::Database.open(preview: dry_run) do |db|
         if db.tag_exists?(name)
           raise Doma::ConflictError.new("tag already exists: #{name}")
         end
@@ -78,8 +73,6 @@ module Doma::CLI
           noun = entries.size == 1 ? "directory" : "directories"
           Doma::Logger.info "#{action} #{entries.size} #{noun} as #{name} (expires #{Doma::TimeFormatter.absolute(deadline)})"
         end
-      ensure
-        db.close
       end
     end
   end

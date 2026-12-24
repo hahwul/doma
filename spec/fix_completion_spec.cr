@@ -90,6 +90,17 @@ ensure
 end
 
 describe "completion fixes" do
+  it "keeps the literal tag prefix after a comma in fish" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    pending! "fish not on PATH" unless FISH_OK
+    driver = script("fish") + <<-'FISH'
+
+      command doma add . -t api,web >/dev/null
+      complete -C 'doma run --any-tag web,a' | string split -f1 \t
+      FISH
+    drive("fish", driver).should contain("web,api")
+  end
+
   it "[#12/#32] cd is described as tag-only" do
     pending! "binary not built" unless File.exists?(DOMA_BIN)
     script("zsh").should contain("'cd:Resolve a directory by tag (shell wrapper)'")

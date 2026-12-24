@@ -1,4 +1,5 @@
 require "./errors"
+require "./validator"
 
 module Doma
   # Strict glob matcher for tag patterns passed to `-t` and `run <tag>`.
@@ -66,6 +67,19 @@ module Doma
       return tags.includes?(pattern) unless pattern?(pattern)
       regex = to_regex(pattern)
       tags.any? { |tag| regex.matches?(tag) }
+    end
+
+    # A malformed exclusion would silently include the paths it meant
+    # to remove. Check the stored tag alphabet plus the wildcard syntax.
+    def validate_selector!(pattern : String) : Nil
+      unless pattern?(pattern)
+        Validator.tag!(pattern)
+        return
+      end
+      if !pattern.matches?(/\A[A-Za-z0-9*?][A-Za-z0-9_.+*?:\/-]*\z/) || pattern.ends_with?('/') || pattern.includes?("//")
+        raise ValidationError.new("invalid tag glob '#{pattern}' (use *, ** or ?)")
+      end
+      validate!(pattern)
     end
 
     def validate!(pattern : String) : Nil

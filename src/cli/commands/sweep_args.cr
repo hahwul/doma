@@ -20,7 +20,7 @@ module Doma::CLI
 
     def self.branch!(name : String, previous : String?) : String
       raise Doma::ValidationError.new("--branch may only be given once") if previous
-      raise Doma::ValidationError.new("--branch requires a branch name") if name.blank?
+      raise Doma::ValidationError.new("--branch requires a branch name") if name.blank? || name.starts_with?('-')
       # A repository override can make every git -C probe report the
       # same branch, including for paths outside any worktree.
       %w[GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR].each do |key|
@@ -29,6 +29,14 @@ module Doma::CLI
         end
       end
       name
+    end
+
+    def self.exclusions!(raw : String) : Array(String)
+      names = Doma::Validator.split_tag_flag!(raw, "-x")
+      names.each do |name|
+        Doma::TagGlob.validate_selector!(name) unless name.starts_with?('@')
+      end
+      names
     end
 
     # A single OR group. Ordinary tags only, so the same membership

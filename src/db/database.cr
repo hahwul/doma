@@ -118,8 +118,8 @@ module Doma
     # stdlib `File.open`-style idiom that replaces the hand-rolled
     # `db = open; begin … ensure db.close end` boilerplate at call sites.
     # Returns whatever the block returns.
-    def self.open(path : String? = nil, &)
-      db = open(path)
+    def self.open(path : String? = nil, *, preview : Bool = false, &)
+      db = preview ? open_preview(path || Doma::Config.db_path) : open(path)
       begin
         yield db
       ensure
@@ -129,6 +129,42 @@ module Doma
 
     def self.open_memory : Database
       migrate(DB.open("sqlite3://%3Amemory%3A?foreign_keys=on&max_pool_size=1"))
+    end
+
+    # Preview against the live database without changing its journal mode
+    # or upgrading its schema. Only legacy files need an in-memory copy.
+    private def self.open_preview(path : String) : Database
+      return open_memory unless File.exists?(path)
+      raise Doma::ConfigError.new("DOMA_DB points at a directory, not a file: #{path}") if Dir.exists?(path)
+      return open_memory if File.size(path).zero?
+      raise Doma::ConfigError.new("not a SQLite database: #{path}") unless sqlite_file?(path)
+
+      source = DB.open("sqlite3://#{encoded_path(path)}?busy_timeout=5000&max_pool_size=1")
+      source.exec("PRAGMA query_only=ON")
+      version = source.scalar("PRAGMA user_version").as(Int64)
+      return new(source) if version == Migrations::CURRENT_VERSION
+
+      # SQLite's backup API includes changes in the WAL. Copying the
+      # database file directly would miss them.
+      copy = DB.open("sqlite3://%3Amemory%3A?foreign_keys=on&max_pool_size=1")
+      source.using_connection do |from|
+        copy.using_connection do |to|
+          from.as(SQLite3::Connection).dump(to.as(SQLite3::Connection))
+        end
+      end
+      source.close
+      source = nil
+      Migrations.run(copy)
+      new(copy)
+    rescue ex
+      source.try &.close
+      copy.try &.close
+      raise ex if ex.is_a?(Doma::Error)
+      raise Doma::ConfigError.new("cannot preview database (#{path}): #{ex.message}")
+    end
+
+    private def self.encoded_path(path : String) : String
+      URI.encode_www_form(path).gsub("%2F", "/")
     end
 
     private def self.migrate(raw : DB::Database) : Database
@@ -155,7 +191,7 @@ module Doma
         begin
           # crystal-sqlite3 URI-decodes the filename (`#`/`?` cut it, `+`
           # becomes a space), so encode it; `/` stays literal.
-          return DB.open("sqlite3://#{URI.encode_www_form(target).gsub("%2F", "/")}?foreign_keys=on&journal_mode=wal&busy_timeout=5000")
+          return DB.open("sqlite3://#{encoded_path(target)}?foreign_keys=on&journal_mode=wal&busy_timeout=5000")
         rescue ex : DB::ConnectionRefused
           raise wrap_open_error(target, ex) if attempt >= OPEN_MAX_ATTEMPTS
           sleep OPEN_BACKOFF

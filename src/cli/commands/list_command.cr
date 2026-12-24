@@ -70,7 +70,7 @@ module Doma::CLI
         end
         SweepArgs.any_tag_option(p, any_tags)
         p.on("-x TAG", "--exclude=TAG", "Drop directories carrying TAG (repeatable, glob ok)") do |t|
-          Doma::Validator.split_tag_flag!(t, "-x").each { |x| excludes << x }
+          excludes.concat(SweepArgs.exclusions!(t))
         end
         p.on("--by SORT", "Sort by 'path' (default), 'recent' ('used'/'recency'), or 'tag' (group)") do |val|
           # Grouped rows still use path order within each tag.

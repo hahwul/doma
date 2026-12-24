@@ -30,6 +30,7 @@ module Doma::CLI
     private NOT_RUN = -1
 
     @interrupted = false
+    @branch : String?
     # Target paths that haven't passed yet — what becomes @failed. Kept on
     # the instance so even a forced second Ctrl-C can record it.
     @not_passed = Set(String).new
@@ -48,7 +49,7 @@ module Doma::CLI
       json_mode = false
       jobs : Int32? = nil
       flag_tags = [] of String
-      branch : String? = nil
+      @branch = nil
       any_tags = Set(String).new
       excludes = [] of String
       positional_tags = [] of String
@@ -61,10 +62,10 @@ module Doma::CLI
         end
         SweepArgs.any_tag_option(p, any_tags)
         p.on("--branch NAME", "Only Git worktrees currently on this exact branch") do |name|
-          branch = SweepArgs.branch!(name, branch)
+          @branch = SweepArgs.branch!(name, @branch)
         end
         p.on("-x TAG", "--exclude=TAG", "Skip directories carrying TAG (repeatable or comma-separated, glob ok)") do |t|
-          excludes.concat(Doma::Validator.split_tag_flag!(t, "-x"))
+          excludes.concat(SweepArgs.exclusions!(t))
         end
         p.on("--fail-fast", "Stop on first failure") { stop_on_fail = true }
         p.on("--parallel", "Run commands in parallel (best-effort, output interleaves)") { parallel = true }
@@ -103,6 +104,7 @@ module Doma::CLI
       # the command in `run -t api cmd`.
       tag_first = positional_before_tag_flag?(args)
       parser.parse(args)
+      branch = @branch
       if jobs && !parallel
         raise Doma::ValidationError.new("--jobs requires --parallel")
       end
@@ -134,7 +136,7 @@ module Doma::CLI
       # by accident, so an include tag stays mandatory.
       raise Doma::ValidationError.new("tag is required") if tags.empty? && any_tags.empty?
 
-      targets = Doma::Database.open do |db|
+      targets = Doma::Database.open(preview: dry_run) do |db|
         # A preview needs paths and the exact count, but no environment
         # variables. A single glob also has a path projection.
         if dry_run && !branch && tags.none?(&.starts_with?('@')) && excludes.none?(&.starts_with?('@'))
@@ -302,7 +304,11 @@ module Doma::CLI
       # Suppressed under -q, which asks for just the machine-readable set.
       unless Doma::Logger.quiet?
         noun = paths.size == 1 ? "directory" : "directories"
-        STDERR.puts "[dry-run] would run `#{Process.quote(cmd_args)}` in #{paths.size} #{noun} tagged #{SweepArgs.phrase(tags, excludes, any_tags)}"
+        scope = SweepArgs.phrase(tags, excludes, any_tags)
+        if branch = @branch
+          scope += " on branch '#{branch}'"
+        end
+        STDERR.puts Doma::TUI::Text.sanitize("[dry-run] would run `#{Process.quote(cmd_args)}` in #{paths.size} #{noun} tagged #{scope}")
       end
       paths.each { |path| puts path }
     end
@@ -459,6 +465,14 @@ module Doma::CLI
       # chdir's EACCES would read as the command lacking permission.
       unless File::Info.executable?(path)
         return fail_result(path, "cannot enter directory: permission denied", 126, !spool.nil?)
+      end
+      # Earlier jobs can switch a queued worktree to another branch.
+      # Recheck just before launch, even with parallel workers.
+      if branch = @branch
+        unless Doma::GitStatus.on_branch?(path, branch)
+          return fail_result(path, "could not confirm branch '#{branch}' before execution", 126, !spool.nil?)
+        end
+        return RunResult.new(NOT_RUN, "", "") if @interrupted
       end
       input = attach_stdin ? STDIN : Process::Redirect::Close
       # Lets the child see which entry it runs for without `{path}`

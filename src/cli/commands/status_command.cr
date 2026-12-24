@@ -51,7 +51,7 @@ module Doma::CLI
           branch = SweepArgs.branch!(name, branch)
         end
         p.on("-x TAG", "--exclude=TAG", "Skip directories carrying TAG (repeatable or comma-separated, glob ok)") do |t|
-          excludes.concat(Doma::Validator.split_tag_flag!(t, "-x"))
+          excludes.concat(SweepArgs.exclusions!(t))
         end
         p.on("--dirty", "Only show repos with uncommitted changes") { dirty_only = true }
         p.on("--jobs N", "Max concurrent git probes (default: CPU count)") do |n|
