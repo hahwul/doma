@@ -5,10 +5,16 @@ weight = 4
 +++
 
 ```bash
-doma run <tag> -- <command> [args...]
+doma run (<tag> | -t TAG | --any-tag TAGS)... [-x TAG]... [--branch NAME] -- <command> [args...]
 ```
 
-Use `--` to separate doma's options from the command and its arguments.
+Use `--` to separate doma's options from the command and its arguments. Supply a positional tag, `-t` or `--any-tag`. A branch or an exclusion alone is insufficient.
+
+```bash
+doma run --any-tag rust,web -x archived --dry-run -- make test
+```
+
+This previews one run per directory tagged `rust`, `web` or both, skipping archived directories. Add `-t work` to require the `work` tag as well. See [Choosing directories](../filters/).
 
 ## Limit a run to a Git branch
 
@@ -55,7 +61,13 @@ doma run @failed -- crystal spec      # only those 2; whatever still fails stays
 doma list -t @failed --paths          # or inspect them
 ```
 
-Each run replaces the previous `@failed` list. This includes any directories that `--fail-fast` skipped.
+The retry list includes directories that `--fail-fast` skipped. To keep this list for a day, [save it with pin](../ttl-and-marks/#save-a-selection-with-pin) before the next run replaces it.
+
+```bash
+doma pin retry/build -t @failed --ttl 1d
+```
+
+## Dynamic sets
 
 doma also checks Git state when you select by one of these built-in sets.
 
@@ -63,7 +75,7 @@ doma also checks Git state when you select by one of these built-in sets.
 - `@ahead` and `@behind` compare a branch to its upstream as of the last fetch. Both require an upstream branch.
 - `@unreleased` selects repositories with commits since the nearest tag reachable from `HEAD`.
 
-Use these selectors with `-t` or `-x` in `list`, `run`, and `status`. For example, `doma run work -t @dirty -- git stash` runs only in repositories tagged `work` that have uncommitted changes.
+Use these selectors with `-t` or `-x` in `list`, `run`, `status` and `pin`. For example, `doma run work -t @dirty -- git stash` runs only in repositories tagged `work` that have uncommitted changes.
 
 ## Per-directory environment
 
@@ -114,7 +126,7 @@ Details:
 
 - The process exit code is unchanged: 0 if every directory succeeded, 1 if any failed.
 - A missing directory gets a result with `exit_code: 127` and a message in `stderr`.
-- `--fail-fast` truncates the array to the directories that actually ran.
+- In sequential runs, `--fail-fast` ends the array at the first failure, including a failed branch check.
 - stdin is closed for every command.
 
 ## Preview the target set (`--dry-run`)

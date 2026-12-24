@@ -1,6 +1,6 @@
 +++
 title = "TTL & marks"
-description = "Set an expiration for a tag or use mark to tag a directory for seven days."
+description = "Set an expiration, bookmark a directory with mark, or save a selection under a temporary tag with pin."
 weight = 3
 +++
 
@@ -52,13 +52,18 @@ doma mark spike --ttl 4h
 
 ## Save a selection with `pin`
 
-Each completed `doma run` replaces `@failed`. A dry run leaves it intact. Before running another command across your projects, save the current failures for later.
+Use `pin` to give a group of registered directories a new tag. Supply at least one `-t`. You can combine tags, globs and dynamic sets with `-t` and `-x`. The default lifetime is seven days.
+
+Each completed `doma run` replaces `@failed`. A dry run leaves it intact. Preview the failures as JSON, then save them before running another command across your projects.
 
 ```bash
+doma pin retry/build -t @failed --ttl 1d --dry-run --json
 doma pin retry/build -t @failed --ttl 1d
 doma run docs -- make check
 doma run retry/build -- make test
 ```
+
+The preview returns `tag`, `expires_at` (Unix seconds), `dry_run` and sorted `paths` without creating a tag. Saving evaluates the selection again. An empty selection exits 3. An existing name exits 4. Neither case changes any tags.
 
 You can also save the repositories that have uncommitted changes today. Preview the selection, then create a seven-day review tag.
 
@@ -109,8 +114,8 @@ doma add . -t bookmark            # now permanent (expires_at cleared)
 | Use case | Command |
 |---|---|
 | "I'll come back to this for the week" | `doma mark <name>` |
-| "Bookmark these for a code review" | `cd` into each, `doma mark code-review` |
+| "Bookmark a directory elsewhere" | `doma mark -p ~/Projects/sandbox review` |
 | "Keep this for two days" | `doma add . -t reading --ttl 2d` |
 | "Track this project long-term" | `doma add . -t crystal` (no TTL) |
 
-`mark` defaults to the current directory and a seven-day TTL. Use `-p` for a different path, `--ttl` for a different duration, or `add` for permanent tags.
+Use `mark` for one directory and `pin` for a group, such as `doma pin code-review -t work -t @dirty --ttl 2d`. Both default to seven days. Use `add` without a TTL for permanent tags.

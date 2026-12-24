@@ -15,7 +15,7 @@ doma export --json -o doma.json        # to a file (atomic write)
 doma export --portable -o doma.json    # for another machine (see below)
 ```
 
-When `-o` writes a regular file, doma gives the snapshot owner-only permissions.
+When `-o` writes a regular file, doma gives the snapshot owner-only permissions. For a filename starting with a dash, use `--output=--backup.json`. If you omit the filename in `doma export -o --exclude=private`, doma exits 2 before writing anything.
 
 The output:
 
@@ -38,7 +38,16 @@ doma export -t work -x archived --portable -o work.json
 doma export -t 'work/**' -t api --yaml -o apis.yaml
 ```
 
-Each directory must match every `-t` pattern and none of the `-x` patterns. You can repeat either flag or separate patterns with commas. With only `-x`, the snapshot includes untagged directories. Filters accept [tag globs](../tagging/) and skip expired tags. Dynamic sets such as `@dirty` are unavailable for export.
+Each directory must match every `-t` pattern and none of the `-x` patterns. You can repeat either flag or separate patterns with commas. With only `-x`, the snapshot includes untagged directories. Filters accept literal names and [tag globs](../search-and-stats/#glob-filtering-on-tags). Expired tags never match.
+
+`export` cannot filter directly by a dynamic set. To export work projects with uncommitted changes, [pin the selection](../ttl-and-marks/#save-a-selection-with-pin) under a fresh tag first.
+
+```bash
+doma pin review/dirty -t work -t @dirty --ttl 1d &&
+  doma export -t review/dirty -o review.json
+```
+
+The `&&` prevents an empty selection or a name conflict from exporting an older tag. The snapshot includes the temporary tag and its original deadline.
 
 The snapshot keeps **all active tags and their expiration times** on each selected directory. Check the tags and any portable remote URLs before sharing it. If no directory matches the filters, doma exits with code 3 and leaves an existing `-o` file untouched. Shell redirection with `>` truncates the file before doma starts.
 
