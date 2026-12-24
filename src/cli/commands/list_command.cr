@@ -172,13 +172,15 @@ module Doma::CLI
           end
         end
 
-        if paths_only && group_by_tag && !query && tags.empty? && excludes.empty?
-          db.each_grouped_path(include_expired) do |path|
+        if paths_only && group_by_tag && !query && !dynamic &&
+           tag_in.size + tag_ex.size <= Doma::Sql::MAX_BINDS &&
+           {tag_in, tag_ex}.all? { |names| names.none? { |name| Doma::TagGlob.pattern?(name) } }
+          db.each_grouped_path(include_expired, tag_in, tag_ex) do |path|
             STDOUT << path << sep
             written = true
           end
-          report_empty(db, tags, excludes, query, 0_i64) unless written
-          return
+          # A filtered miss still needs the expiry footer and hints.
+          return if written
         end
 
         if paths_only && stream && !dynamic && !query && SweepArgs.project_paths?(tag_in, tag_ex)

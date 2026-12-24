@@ -102,12 +102,14 @@ class Doma::Database
 
   # A grouped path appears exactly once under its earliest visible tag.
   # Keep untagged and fully expired paths in the final group.
-  def each_grouped_path(include_expired : Bool, &)
+  def each_grouped_path(include_expired : Bool, includes = [] of String, excludes = [] of String, &)
+    scope, args = literal_scope(includes, excludes, include_expired)
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
-    @db.query_each(<<-SQL) do |row|
+    @db.query_each(<<-SQL, args: args) do |row|
       SELECT d.path FROM directories d
       LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry}
       LEFT JOIN tags t ON t.id = dt.tag_id
+      #{scope}
       GROUP BY d.id
       ORDER BY MIN(t.name) IS NULL, MIN(t.name), d.path
       SQL
@@ -123,6 +125,14 @@ class Doma::Database
       return each_path(includes.first?, sort, include_expired, first_only: first_only) { |path| yield path }
     end
 
+    scope, args = literal_scope(includes, excludes, include_expired)
+    limit = first_only ? " LIMIT 1" : ""
+    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}#{limit}", args: args) do |row|
+      yield row.read(String)
+    end
+  end
+
+  private def literal_scope(includes, excludes, include_expired)
     tags = includes.uniq
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
     predicates = [] of String
@@ -136,10 +146,7 @@ class Doma::Database
                     "WHERE t.name IN (#{Sql.placeholders_for(excludes.size)})#{expiry})"
     end
     scope = predicates.empty? ? "" : "WHERE #{predicates.join(" AND ")}"
-    limit = first_only ? " LIMIT 1" : ""
-    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}#{limit}", args: tags + excludes) do |row|
-      yield row.read(String)
-    end
+    {scope, tags + excludes}
   end
 
   # Include lapsed tags so the caller can derive both the visible rows and
