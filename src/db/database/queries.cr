@@ -208,11 +208,18 @@ class Doma::Database
     nil
   end
 
-  # Resolves a short_id prefix to matching directories. Backs
-  # `ShortIdResolver`, so a bare id (`0dc0db9`) or any unique prefix
-  # (`0d`) works anywhere a short_id is accepted — `rm`, `info`, and the
-  # `add` / `trash restore` redirects. Empty result = no match; multiple
-  # = ambiguous. Caller decides what to do with each.
+  # Generated IDs are lowercase hex. GLOB can seek into their binary
+  # index, whereas SQLite's default case-insensitive LIKE scans it.
+  # Resolution only needs the first path and the IDs for ambiguity.
+  def each_short_id_match(prefix : String, &)
+    first = true
+    @db.query_each("SELECT short_id, path FROM directories WHERE short_id GLOB ? ORDER BY short_id", "#{prefix.downcase}*") do |row|
+      yield row.read(String), first ? row.read(String) : nil
+      first = false
+    end
+  end
+
+  # Full entries for callers that also need the active tags.
   def directories_by_short_id_prefix(prefix : String) : Array(Entry)
     pattern = "#{prefix}%"
     rows = @db.query_all(
