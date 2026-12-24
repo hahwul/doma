@@ -324,12 +324,16 @@ class Doma::Database
   # unless `include_expired` — so `-t TAG --include-expired <query>`
   # honors the flag end-to-end.
   def search(query : String, *, tag : String? = nil, sort : SortBy = SortBy::Path, include_expired : Bool = false) : Array(Entry)
-    q = query.unicode_normalize(:nfc).downcase
     matches = [] of Entry
-    each_directory(tag, sort: sort, include_expired: include_expired) do |entry|
-      matches << entry if entry.matches_query?(q)
-    end
+    each_search_match(query, tag: tag, sort: sort, include_expired: include_expired) { |entry| matches << entry }
     matches
+  end
+
+  def each_search_match(query : String, *, tag : String? = nil, sort : SortBy = SortBy::Path, include_expired : Bool = false, &)
+    term = Entry.search_text(query)
+    each_directory(tag, sort: sort, include_expired: include_expired) do |entry|
+      yield entry if entry.matches_query?(term)
+    end
   end
 
   # Include lapsed deadlines when inspecting or trashing a directory.

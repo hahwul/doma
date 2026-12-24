@@ -214,19 +214,24 @@ module Doma::CLI
     # is unambiguous). No matches → return nil so the caller falls
     # through to the existing not-registered + trash hint flow.
     private def resolve_by_search(db : Doma::Database, query : String) : Doma::Entry?
-      hits = db.search(query)
-      return if hits.empty?
+      hits = [] of Doma::Entry
+      count = 0
+      db.each_search_match(query) do |entry|
+        count += 1
+        hits << entry if hits.size < 8
+      end
+      return if count.zero?
 
-      if hits.size == 1
+      if count == 1
         return db.find_entry(hits.first.path)
       end
 
       shown = Doma::TUI::Text.sanitize(query)
-      rows = hits.first(8).map do |e|
+      rows = hits.map do |e|
         tag_str = e.tags.empty? ? "" : "\t##{e.tags.join(" #")}"
         "  #{e.short_id}  #{Doma::TUI::Text.sanitize(e.path)}#{tag_str}"
       end
-      rows << "  ... and #{hits.size - 8} more" if hits.size > 8
+      rows << "  ... and #{count - hits.size} more" if count > hits.size
       raise Doma::ValidationError.new(
         "multiple matches for '#{shown}':",
         "pick one with `doma info <short_id>` or narrow with `doma list #{shown}`",
