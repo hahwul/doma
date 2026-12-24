@@ -54,6 +54,7 @@ def check(binary, home):
         "text": (["list", "--check"], b"\n", count),
         "export": (["export", "--json"], b"{", count * 2 + 1),
         "preview": (["run", "work", "--dry-run", "--json", "--", "true"], b"{", count),
+        "pick": (["-q", "list", "--pick", "--first", "-t", "work"], b"\n", 1),
         "names": (["tags", "--names"], b"\n", 3),
     }
     timings = {name: [] for name in cases}

@@ -1,6 +1,26 @@
 require "./spec_helper"
 
 describe Doma::Importer do
+  it "merges repeated paths without shortening live or permanent associations" do
+    with_temp_db do |db|
+      path = File.join(Doma::Config.home, "project")
+      input = File.join(Doma::Config.home, "duplicate.json")
+      future = 4102444800_i64
+      tags = %w[already-forever now-forever longer shorter]
+      first = {"now-forever" => future, "longer" => future, "shorter" => future}
+      second = {"already-forever" => future, "longer" => future + 1, "shorter" => 1_i64}
+      File.write(input, {version: 2, entries: [
+        {path: path, tags: tags, expirations: first},
+        {path: path, tags: tags, expirations: second},
+      ]}.to_json)
+      result = Doma::Importer.from_file(db, input)
+      {result.added, result.updated}.should eq({1, 1})
+      entry = db.find_entry(path) || fail "missing merged directory"
+      entry.tags.should eq(tags.sort)
+      entry.expirations.should eq({"longer" => future + 1, "shorter" => future})
+    end
+  end
+
   it "registers a path once across tag batches with distinct deadlines" do
     with_temp_db do |db|
       db.db.exec(<<-SQL)

@@ -40,9 +40,9 @@ module Doma
           path = candidate
         end
       end
-      if list = matches
+      if list = matches.try(&.to_s)
         raise Doma::ValidationError.new(
-          "short_id prefix '#{prefix}' is ambiguous (matches: #{list.to_s})"
+          "short_id prefix '#{prefix}' is ambiguous (matches: #{list})"
         )
       end
       path

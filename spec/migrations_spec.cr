@@ -174,7 +174,7 @@ describe Doma::Migrations do
           raw.scalar("PRAGMA user_version").should eq(2)
           raw.exec("DROP TRIGGER skip_id")
         end
-        Doma::Database.open(path) { |db| db.directories.size.should eq(1) }
+        Doma::Database.open(path, &.directories.size).should eq(1)
       end
     end
 
