@@ -51,6 +51,14 @@ describe Doma::GitStatus do
       s.clean?.should be_true
     end
 
+    it "parses streamed status including a final unterminated line" do
+      output = "# branch.head main\n" + "? file\n" * 20_000 + "1 .M tracked"
+      status = Doma::GitStatus.parse(IO::Memory.new(output))
+      status.branch.should eq("main")
+      status.untracked.should eq(20_000)
+      status.unstaged.should eq(1)
+    end
+
     it "counts staged / unstaged / untracked / conflicts and ahead-behind" do
       s = Doma::GitStatus.parse(DIRTY)
       s.branch.should eq("feat/x")

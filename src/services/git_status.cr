@@ -62,7 +62,8 @@ module Doma
       # and dirty repos. So success cleanly separates repo from non-repo.
       # The dirty count is per file and must hold even if the user's git
       # config hides untracked files or collapses them into directories.
-      capture(path, ["status", "--porcelain=v2", "--branch", "--show-stash", "--untracked-files=all"]).try { |text| parse(text) } || NON_GIT
+      args = ["status", "--porcelain=v2", "--branch", "--show-stash", "--untracked-files=all"]
+      read_git(path, args) { |io| parse(io) } || NON_GIT
     end
 
     # stdout of `git -C path <args>`, or nil when git exits non-zero or
@@ -75,16 +76,17 @@ module Doma
     # rewrite the index under the user's own concurrent git commands.
     # Clear the monitor configuration. Older Git treats even "false" as
     # a hook path, so the override must be empty.
-    private def capture(path : String, args : Array(String)) : String?
-      output = IO::Memory.new
-      status = Process.run(
+    private def read_git(path : String, args : Array(String), &)
+      result = Process.run(
         "git",
         args: ["--no-optional-locks", "-c", "core.fsmonitor=", "-C", path] + args,
-        output: output,
+        output: Process::Redirect::Pipe,
         error: Process::Redirect::Close,
         input: Process::Redirect::Close,
-      )
-      status.success? ? output.to_s : nil
+      ) { |process| yield process.output }
+      # The block drains stdout before Process.run waits for the child.
+      # Discard even valid-looking partial output on a non-zero exit.
+      result if $?.success?
     rescue File::NotFoundError
       nil
     rescue ex : IO::Error
@@ -98,14 +100,14 @@ module Doma
     # non-repo). A second git call, so only `status` asks — the `@sets`
     # probe stays at one spawn per directory.
     def last_commit_at(path : String) : Int64?
-      capture(path, ["log", "-1", "--no-show-signature", "--format=%ct"]).try(&.strip.to_i64?)
+      read_git(path, ["log", "-1", "--no-show-signature", "--format=%ct"]) { |io| io.gets_to_end.strip.to_i64? }
     end
 
     # Commits on HEAD since the nearest reachable tag — the `@unreleased`
     # probe. nil when there's no tag to measure from (or no repo, no git):
     # "never tagged" isn't "has unreleased work".
     def commits_since_tag(path : String) : Int32?
-      capture(path, ["describe", "--tags", "--long"]).try { |text| parse_describe(text) }
+      read_git(path, ["describe", "--tags", "--long"]) { |io| parse_describe(io.gets_to_end) }
     end
 
     # `git describe --long` prints `<tag>-<commits>-g<sha>`; the tag itself
@@ -128,7 +130,7 @@ module Doma
     #   u  ...      unmerged (conflict)
     #   ?  ...      untracked
     #   !  ...      ignored (never emitted without --ignored; skipped anyway)
-    def parse(output : String) : Status
+    def parse(output : String | IO) : Status
       branch : String? = nil
       upstream : String? = nil
       detached = false
