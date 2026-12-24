@@ -63,21 +63,24 @@ class Doma::Database
                else
                  "ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at = excluded.expires_at"
                end
-    Sql.each_batch(tags, per_row: 3) do |batch|
-      cnn.exec(
-        "INSERT OR IGNORE INTO tags (name, created_at) VALUES #{Sql.placeholders_for(batch.size, "(?, ?)")}",
-        args: batch.flat_map { |tag| [tag, now] of DB::Any }
-      )
-      ids = cnn.query_all(
-        "SELECT name, id FROM tags WHERE name IN (#{Sql.placeholders_for(batch.size)})",
-        args: batch, as: {String, Int64}
-      ).to_h
-      cnn.exec(
-        "INSERT INTO directory_tags (directory_id, tag_id, expires_at) VALUES " \
-        "#{Sql.placeholders_for(batch.size, "(?, ?, ?)")} " \
-        "#{conflict}",
-        args: batch.flat_map { |tag| [directory_id, ids[tag], yield tag] of DB::Any }
-      )
+    Sql.each_batch(tags, per_row: 2, fixed: 1) do |batch|
+      pairs = Sql.placeholders_for(batch.size, "(?, ?)")
+      args = Array(DB::Any).new(batch.size * 2 + 1)
+      batch.each { |tag| args << tag << now }
+      cnn.exec("INSERT OR IGNORE INTO tags (name, created_at) VALUES #{pairs}", args: args)
+
+      # Resolve tag IDs inside the insert. The directory ID is shared
+      # across the batch, leaving two binds per association.
+      args.clear
+      batch.each { |tag| args << tag << yield tag }
+      args << directory_id
+      cnn.exec(<<-SQL, args: args)
+        WITH incoming(name, deadline) AS (VALUES #{pairs})
+        INSERT INTO directory_tags (directory_id, tag_id, expires_at)
+        SELECT ?, (SELECT id FROM tags WHERE tags.name = incoming.name), deadline
+        FROM incoming WHERE true
+        #{conflict}
+        SQL
     end
   end
 
