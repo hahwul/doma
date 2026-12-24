@@ -82,13 +82,18 @@ module Doma
       def filter(entries : Array(Entry), parsed : Parsed) : Array(Scored)
         patterns = parsed.terms.map { |term| Fuzzy::Pattern.new(term.text, basename_bonus: !term.path_only) }
         scored = [] of Scored
+        # A rejected path leaves no retained highlights. Transfer
+        # ownership of the buffer only when a match survives.
+        positions = [] of Int32
 
         entries.each do |entry|
           next unless TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
           next unless id_satisfy?(entry, parsed)
 
-          if result = score_entry(entry, patterns)
+          positions.clear
+          if result = score_entry(entry, patterns, positions)
             scored << result
+            positions = [] of Int32
           end
         end
 
@@ -137,18 +142,17 @@ module Doma
         end
       end
 
-      private def score_entry(entry : Entry, patterns : Array(Fuzzy::Pattern)) : Scored?
-        return Scored.new(entry, 0, [] of Int32) if patterns.empty?
+      private def score_entry(entry : Entry, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)) : Scored?
+        return Scored.new(entry, 0, positions) if patterns.empty?
 
         # Match the same NFC path the TUI draws, including on macOS.
         path = entry.path.unicode_normalize(:nfc)
-        first = patterns.first.score(path)
+        first = patterns.first.score(path, positions)
         return unless first
 
         # One term already has sorted, distinct positions. Reuse its array
         # and only merge highlights when there are additional terms.
         total = first.score
-        positions = first.positions
         (1...patterns.size).each do |i|
           match = patterns[i].score(path)
           return unless match

@@ -56,10 +56,9 @@ module Doma
           @chars = query.chars.map!(&.downcase)
         end
 
-        def score(target : String) : Match?
+        def score(target : String, positions = [] of Int32) : Match?
           return Match.new(0, [] of Int32) if @chars.empty?
 
-          positions = [] of Int32
           total = 0
           gap_total = 0
           previous = '\0'
