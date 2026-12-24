@@ -73,10 +73,8 @@ class Doma::Database
   # is more permissive: NULL/permanent beats any TTL, and between two
   # TTLs the later epoch wins.
   MERGE_KEEP_LONGER_TTL = <<-SQL
-    ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at =
-      CASE
-        WHEN excluded.expires_at IS NULL OR directory_tags.expires_at IS NULL THEN NULL
-        ELSE MAX(excluded.expires_at, directory_tags.expires_at)
-      END
+    ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at = excluded.expires_at
+    WHERE directory_tags.expires_at IS NOT NULL
+      AND (excluded.expires_at IS NULL OR excluded.expires_at > directory_tags.expires_at)
     SQL
 end

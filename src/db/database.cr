@@ -107,9 +107,7 @@ module Doma
       # `DB::ConnectionRefused` instead of silently waiting. Once the
       # first process has set up the WAL files, subsequent opens are
       # fine — a short backoff loop is enough to ride that out.
-      raw = open_with_retry(target)
-      Migrations.run(raw)
-      new(raw)
+      migrate(open_with_retry(target))
     rescue ex : File::Error
       # The stat checks above raise on EACCES (non-traversable parent)
       # before any of them can produce a clean message.
@@ -130,11 +128,14 @@ module Doma
     end
 
     def self.open_memory : Database
-      raw = DB.open("sqlite3://%3Amemory%3A?foreign_keys=on&max_pool_size=1")
+      migrate(DB.open("sqlite3://%3Amemory%3A?foreign_keys=on&max_pool_size=1"))
+    end
+
+    private def self.migrate(raw : DB::Database) : Database
       Migrations.run(raw)
       new(raw)
     rescue ex
-      raw.try &.close
+      raw.close
       raise ex
     end
 

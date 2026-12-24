@@ -34,47 +34,60 @@ class Doma::Database
 
   # The caller has canonicalized the path and validated every tag.
   def upsert_directory_tx(cnn : DB::Connection, abs : String, now : Int64) : Int64
+    register_directory_tx(cnn, abs, now).first
+  end
+
+  # BEGIN IMMEDIATE protects this lookup through insertion. Return the
+  # prior membership too so import can count duplicates in one pass.
+  def register_directory_tx(cnn : DB::Connection, abs : String, now : Int64) : {Int64, Bool}
     basename = File.basename(abs)
-    # short_id is generated only on insert (the ON CONFLICT clause
-    # leaves it untouched). That makes the value stable for the
-    # lifetime of the directory — once you cd via `crystal:abc1234`,
-    # that handle keeps working until the row is removed.
-    #
-    # Generate on the *transaction's* connection, not the pool: a bulk
-    # import runs many upserts in one transaction, and only `cnn`
-    # sees the short_ids inserted earlier in that same uncommitted
-    # transaction (a pooled SELECT under WAL would not — see
-    # `Migrations.generate_short_id`).
+    if existing = cnn.query_one?("SELECT id, basename FROM directories WHERE path = ?", abs, as: {Int64, String})
+      id, stored = existing
+      cnn.exec("UPDATE directories SET basename = ? WHERE id = ?", basename, id) if stored != basename
+      return {id, true}
+    end
+
     short_id = Migrations.generate_short_id(cnn)
-    cnn.exec(
-      "INSERT INTO directories (path, basename, short_id, created_at) VALUES (?, ?, ?, ?) " \
-      "ON CONFLICT(path) DO UPDATE SET basename = excluded.basename",
+    result = cnn.exec(
+      "INSERT INTO directories (path, basename, short_id, created_at) VALUES (?, ?, ?, ?)",
       abs, basename, short_id, now
     )
-    cnn.scalar("SELECT id FROM directories WHERE path = ?", abs).as(Int64)
+    # An ignored insert leaves last_insert_id pointing at an unrelated row.
+    raise ConflictError.new("could not register #{abs}") unless result.rows_affected == 1
+    {result.last_insert_id, false}
   end
 
   # Keep every batch in the caller's transaction. Re-tagging refreshes
   # the TTL (including a reset to permanent). Restoring from trash must
   # preserve a live binding even if the snapshot has a different TTL.
   def attach_tags_tx(cnn : DB::Connection, directory_id : Int64, tags : Array(String), now : Int64,
-                     *, keep_existing : Bool = false, & : String -> Int64?)
-    conflict = keep_existing ? "DO NOTHING" : "DO UPDATE SET expires_at = excluded.expires_at"
-    Sql.each_batch(tags, per_row: 3) do |batch|
-      cnn.exec(
-        "INSERT OR IGNORE INTO tags (name, created_at) VALUES #{Sql.placeholders_for(batch.size, "(?, ?)")}",
-        args: batch.flat_map { |tag| [tag, now] of DB::Any }
-      )
-      ids = cnn.query_all(
-        "SELECT name, id FROM tags WHERE name IN (#{Sql.placeholders_for(batch.size)})",
-        args: batch, as: {String, Int64}
-      ).to_h
-      cnn.exec(
-        "INSERT INTO directory_tags (directory_id, tag_id, expires_at) VALUES " \
-        "#{Sql.placeholders_for(batch.size, "(?, ?, ?)")} " \
-        "ON CONFLICT(directory_id, tag_id) #{conflict}",
-        args: batch.flat_map { |tag| [directory_id, ids[tag], yield tag] of DB::Any }
-      )
+                     *, keep_existing : Bool = false, merge : Bool = false, & : String -> Int64?)
+    conflict = if keep_existing
+                 "ON CONFLICT(directory_id, tag_id) DO NOTHING"
+               elsif merge
+                 MERGE_KEEP_LONGER_TTL
+               else
+                 "ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at = excluded.expires_at " \
+                 "WHERE directory_tags.expires_at IS NOT excluded.expires_at"
+               end
+    Sql.each_batch(tags, per_row: 2, fixed: 1) do |batch|
+      pairs = Sql.placeholders_for(batch.size, "(?, ?)")
+      args = Array(DB::Any).new(batch.size * 2 + 1)
+      batch.each { |tag| args << tag << now }
+      cnn.exec("INSERT OR IGNORE INTO tags (name, created_at) VALUES #{pairs}", args: args)
+
+      # Resolve tag IDs inside the insert. The directory ID is shared
+      # across the batch, leaving two binds per association.
+      args.clear
+      batch.each { |tag| args << tag << yield tag }
+      args << directory_id
+      cnn.exec(<<-SQL, args: args)
+        WITH incoming(name, deadline) AS (VALUES #{pairs})
+        INSERT INTO directory_tags (directory_id, tag_id, expires_at)
+        SELECT ?, (SELECT id FROM tags WHERE tags.name = incoming.name), deadline
+        FROM incoming WHERE true
+        #{conflict}
+        SQL
     end
   end
 
@@ -130,7 +143,7 @@ class Doma::Database
         ).rows_affected
         result = RemoveTagsResult::Removed if deleted > 0
       end
-      cleanup_orphans_tx(cnn)
+      cleanup_orphans_tx(cnn) if result.removed?
     end
     result
   end
@@ -141,7 +154,7 @@ class Doma::Database
     @db.transaction do |tx|
       cnn = tx.connection
       affected = cnn.exec("DELETE FROM directories WHERE path = ?", abs).rows_affected
-      cleanup_orphans_tx(cnn)
+      cleanup_orphans_tx(cnn) if affected > 0
     end
     affected > 0
   end
@@ -190,7 +203,7 @@ class Doma::Database
           new_abs, File.basename(new_abs), old_id
         )
       end
-      cleanup_orphans_tx(cnn)
+      # A move retains every association, including on a merge.
     end
     result
   end

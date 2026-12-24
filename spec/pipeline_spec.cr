@@ -83,6 +83,22 @@ describe "pipeline-friendly output" do
 end
 
 describe "literal path filters" do
+  it "keeps grouped paths unique, ordered and NUL terminated, with untagged paths last" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_temp_db do |db|
+      db.add("/p/a", [] of String, validate_path: false)
+      db.add("/p/b", ["c", "b"], validate_path: false)
+      db.add("/p/c", ["a", "b"], validate_path: false)
+      db.add("/p/d", ["a"], validate_path: false)
+      db.add("/p/a", ["a"], validate_path: false, expires_at: 1_i64)
+      args = %w[list --by tag -0]
+      expected = "/p/c\0/p/d\0/p/b\0/p/a\0"
+      run_doma(Doma::Config.home, args).should eq(expected)
+      run_doma(Doma::Config.home, args + ["-x", "other"]).should eq(expected)
+      run_doma(Doma::Config.home, args + ["--include-expired"]).should eq("/p/a\0/p/c\0/p/d\0/p/b\0")
+    end
+  end
+
   it "intersects tags and excludes live matches without hiding untagged paths" do
     pending! "binary not built" unless File.exists?(DOMA_BIN)
     with_temp_db do |db|
@@ -100,6 +116,11 @@ describe "literal path filters" do
       run_doma(home, %w[list -x skip --paths]).should eq("/p/a\n/p/c\n/p/d\n")
       preview = ["-q", "run", "red", "-t", "blue", "-x", "skip", "--dry-run", "--", "false"]
       run_doma(home, preview).should eq("/p/a\n/p/d\n")
+
+      pick = ["-q", "list", "--pick", "--first", "-t", "red,blue", "-x", "skip", "--by", "path"]
+      run_doma(home, pick).should eq("/p/a\n")
+      db.find_entry("/p/a").try(&.last_used_at).should_not eq(0)
+      run_doma(home, pick + ["--include-expired"]).should eq("/p/d\n")
 
       # A selector over the portable SQLite bind limit uses the reader.
       many = Array.new(Doma::Sql::MAX_BINDS) { |i| "other#{i}" }

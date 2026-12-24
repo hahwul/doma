@@ -18,14 +18,14 @@ class Doma::Database
   # cheap variant is roughly 2× faster, and the saved work scales
   # linearly with tag fanout.
   def dead_paths : Array(Entry)
-    rows = @db.query_all(
-      "SELECT id, short_id, path, basename FROM directories",
-      as: {Int64, String, String, String}
-    )
-    rows.compact_map do |row|
-      id, short_id, path, basename = row
-      Entry.new(id, short_id, path, basename, [] of String) if missing_directory?(path)
+    missing = [] of Entry
+    @db.query_each("SELECT path, id, short_id, basename FROM directories") do |row|
+      path = row.read(String)
+      next unless missing_directory?(path)
+      id, short_id, basename = row.read(Int64, String, String)
+      missing << Entry.new(id, short_id, path, basename, [] of String)
     end
+    missing
   end
 
   # (path, tag) pair that was pruned. Surfaced by `prune --expired` so
@@ -50,17 +50,17 @@ class Doma::Database
       # report what was swept. Deferring this to after the DELETE
       # would lose them; the JOIN is cheap because the WHERE filters
       # to already-expired rows only.
-      rows = cnn.query_all(
-        <<-SQL, now, as: {String, String}
-          SELECT d.path, t.name
-          FROM directory_tags dt
-          INNER JOIN directories d ON d.id = dt.directory_id
-          INNER JOIN tags t ON t.id = dt.tag_id
-          WHERE dt.expires_at IS NOT NULL AND dt.expires_at <= ?
-          ORDER BY d.path, t.name
-          SQL
-      )
-      rows.each { |row| removed << ExpiredAssoc.new(row[0], row[1]) }
+      cnn.query_each(<<-SQL, now) do |row|
+        SELECT d.path, t.name
+        FROM directory_tags dt
+        INNER JOIN directories d ON d.id = dt.directory_id
+        INNER JOIN tags t ON t.id = dt.tag_id
+        WHERE dt.expires_at IS NOT NULL AND dt.expires_at <= ?
+        ORDER BY d.path, t.name
+        SQL
+        removed << ExpiredAssoc.new(row.read(String), row.read(String))
+      end
+      next if removed.empty?
 
       cnn.exec(
         "DELETE FROM directory_tags WHERE expires_at IS NOT NULL AND expires_at <= ?", now
@@ -119,18 +119,15 @@ class Doma::Database
       result = cnn.exec("DELETE FROM directories WHERE id IN (#{placeholders})", args: batch)
       removed += result.rows_affected.to_i
     end
-    cleanup_orphans_tx(cnn)
+    cleanup_orphans_tx(cnn) if removed > 0
     removed
   end
 
-  # Drops tag rows no longer referenced by any directory. Every
-  # destructive write (tag removal, path delete, move/merge, prune)
-  # funnels through here so the `tags` table never accumulates
-  # orphans. Private, but called from the mutation partial too — it
-  # is one method on the reopened `Database` class.
+  # tag_id is NOT NULL. Without DISTINCT SQLite can use its index
+  # directly, or build the lookup once on older unindexed databases.
   private def cleanup_orphans_tx(cnn : DB::Connection)
     cnn.exec(
-      "DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM directory_tags)"
+      "DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM directory_tags)"
     )
   end
 end

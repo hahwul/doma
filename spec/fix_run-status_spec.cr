@@ -68,6 +68,15 @@ describe "run/status fixes" do
     end
   end
 
+  it "keeps stdout empty on a missed JSON preview" do
+    pending! "binary not built" unless File.exists?(FIX_RS_BIN)
+    with_rs_home do |home|
+      r = rs(["run", "missing", "--dry-run", "--json", "--", "true"], home)
+      r[:status].exit_code.should eq(3)
+      r[:out].should be_empty
+    end
+  end
+
   it "run targets in path order, like list --paths (16)" do
     pending! "binary not built" unless File.exists?(FIX_RS_BIN)
     with_rs_home do |home|

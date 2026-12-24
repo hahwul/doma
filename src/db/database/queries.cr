@@ -59,6 +59,21 @@ class Doma::Database
     end
   end
 
+  # A grouped path appears exactly once under its earliest visible tag.
+  # Keep untagged and fully expired paths in the final group.
+  def each_grouped_path(include_expired : Bool, &)
+    expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+    @db.query_each(<<-SQL) do |row|
+      SELECT d.path FROM directories d
+      LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry}
+      LEFT JOIN tags t ON t.id = dt.tag_id
+      GROUP BY d.id
+      ORDER BY MIN(t.name) IS NULL, MIN(t.name), d.path
+      SQL
+      yield row.read(String)
+    end
+  end
+
   # The directory/tag pair is unique, so matching N distinct includes
   # requires N live associations. Exclusions reject any match. The
   # non-null directory_id makes NOT IN safe even for untagged paths.
@@ -196,6 +211,10 @@ class Doma::Database
     end
   end
 
+  def tag_exists?(name : String) : Bool
+    !@db.query_one?("SELECT 1 FROM tags WHERE name = ?", name, as: Int64).nil?
+  end
+
   # Returns just the tag names — used by the Suggester to build "did
   # you mean …?" hints without round-tripping through TagSummary.
   def tag_names : Array(String)
@@ -208,11 +227,18 @@ class Doma::Database
     nil
   end
 
-  # Resolves a short_id prefix to matching directories. Backs
-  # `ShortIdResolver`, so a bare id (`0dc0db9`) or any unique prefix
-  # (`0d`) works anywhere a short_id is accepted — `rm`, `info`, and the
-  # `add` / `trash restore` redirects. Empty result = no match; multiple
-  # = ambiguous. Caller decides what to do with each.
+  # Generated IDs are lowercase hex. GLOB can seek into their binary
+  # index, whereas SQLite's default case-insensitive LIKE scans it.
+  # Resolution only needs the first path and the IDs for ambiguity.
+  def each_short_id_match(prefix : String, &)
+    first = true
+    @db.query_each("SELECT short_id, path FROM directories WHERE short_id GLOB ? ORDER BY short_id", "#{prefix.downcase}*") do |row|
+      yield row.read(String), first ? row.read(String) : nil
+      first = false
+    end
+  end
+
+  # Full entries for callers that also need the active tags.
   def directories_by_short_id_prefix(prefix : String) : Array(Entry)
     pattern = "#{prefix}%"
     rows = @db.query_all(

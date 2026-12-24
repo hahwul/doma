@@ -30,18 +30,22 @@ module Doma
     def resolve(db : Doma::Database, prefix : String) : String?
       return unless prefix.matches?(/\A[0-9a-fA-F]+\z/)
 
-      hits = db.directories_by_short_id_prefix(prefix.downcase)
-      case hits.size
-      when 0
-        nil
-      when 1
-        hits.first.path
-      else
-        list = hits.map(&.short_id).join(", ")
+      path = first_id = nil
+      matches = nil
+      db.each_short_id_match(prefix) do |id, candidate|
+        if first = first_id
+          (matches ||= String::Builder.new << first) << ", " << id
+        else
+          first_id = id
+          path = candidate
+        end
+      end
+      if list = matches.try(&.to_s)
         raise Doma::ValidationError.new(
           "short_id prefix '#{prefix}' is ambiguous (matches: #{list})"
         )
       end
+      path
     end
   end
 end

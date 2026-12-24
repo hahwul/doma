@@ -132,6 +132,7 @@ module Doma::CLI
         # A preview needs paths and the exact count, but no environment
         # variables. Keep the full selector for globs and dynamic sets.
         if dry_run && SweepArgs.literal_paths?(tags, excludes)
+          return preview_json(db, tags, excludes) if json_mode
           paths = [] of String
           db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) { |path| paths << path }
           no_targets!(db, tags, excludes) if paths.empty?
@@ -158,7 +159,7 @@ module Doma::CLI
       # ameba:disable Lint/SignalTrap
       Signal::INT.trap do
         if @interrupted
-          Doma::LastRun.save(@not_passed.to_a)
+          Doma::LastRun.save(@not_passed)
           die_interrupted
         end
         @interrupted = true
@@ -177,8 +178,7 @@ module Doma::CLI
       # Each ✗ lands mid-stream; the tally re-lists them at the end so a
       # long sweep's failures don't scroll away.
       failed = [] of {String, Int32}
-      # Paths that actually ran, in completion order.
-      visited = [] of String
+      visited = 0
 
       if parallel
         # Bounded fan-out (see Doma::Parallel): without a cap, one fiber
@@ -199,7 +199,7 @@ module Doma::CLI
         ) do |entry, code|
           next if code == NOT_RUN
           announce(entry.path, code, color, no_header)
-          visited << entry.path
+          visited += 1
           code == 0 ? @not_passed.delete(entry.path) : (failed << {entry.path, code})
         end
       else
@@ -213,7 +213,7 @@ module Doma::CLI
           # Ctrl-C landed between the header and the spawn: it never ran.
           break if code == NOT_RUN
           announce(entry.path, code, color, no_header)
-          visited << entry.path
+          visited += 1
           @not_passed.delete(entry.path) if code == 0
           unless code == 0
             failed << {entry.path, code}
@@ -224,11 +224,11 @@ module Doma::CLI
 
       # What `--fail-fast` or Ctrl-C never reached hasn't passed either, so
       # a retry of @failed covers it too.
-      Doma::LastRun.save(@not_passed.to_a)
+      Doma::LastRun.save(@not_passed)
       # --no-header keeps it only when something failed or was cut short;
       # -q drops it.
       if targets.size > 1 && !Doma::Logger.quiet? && (!no_header || !failed.empty? || @interrupted)
-        summarize(targets.size, visited.size, failed, color)
+        summarize(targets.size, visited, failed, color)
       end
       if @interrupted
         Doma::Logger.warn "interrupted — what didn't pass is in @failed (`doma run @failed -- …` resumes)"
@@ -242,6 +242,22 @@ module Doma::CLI
         "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
         hint: SweepArgs.miss_hint(tags, db.tag_names)
       )
+    end
+
+    # Delay the opening bracket until a match exists. A miss must still
+    # leave stdout empty and report the normal selector error.
+    private def preview_json(db : Doma::Database, tags : Array(String), excludes : Array(String))
+      JSON.build(STDOUT) do |json|
+        started = false
+        db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) do |path|
+          json.start_array unless started
+          started = true
+          {path: path, dry_run: true}.to_json(json)
+        end
+        no_targets!(db, tags, excludes) unless started
+        json.end_array
+      end
+      puts
     end
 
     private def preview(paths : Array(String), tags : Array(String), excludes : Array(String), cmd_args : Array(String), json_mode : Bool)
@@ -374,7 +390,7 @@ module Doma::CLI
                 end
 
       # A closed consumer can terminate us on the very first write.
-      Doma::LastRun.save(@not_passed.to_a)
+      Doma::LastRun.save(@not_passed)
 
       # `--fail-fast` truncates `results` to a prefix of `targets`, so
       # zipping by index stays correct — the array just ends early, and

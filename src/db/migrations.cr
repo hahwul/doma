@@ -144,8 +144,10 @@ module Doma
     private def self.apply_v3(cnn : DB::Connection)
       unless column_exists?(cnn, "directories", "short_id")
         cnn.exec("ALTER TABLE directories ADD COLUMN short_id TEXT")
-        backfill_short_ids(cnn)
+        # SQLite allows multiple NULLs in a unique index. Build it first
+        # so every collision check during backfill is an indexed lookup.
         cnn.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_directories_short_id ON directories(short_id)")
+        backfill_short_ids(cnn)
       end
 
       unless column_exists?(cnn, "directory_tags", "expires_at")
@@ -156,9 +158,14 @@ module Doma
     end
 
     private def self.backfill_short_ids(cnn : DB::Connection)
-      ids = cnn.query_all("SELECT id FROM directories WHERE short_id IS NULL", as: Int64)
-      ids.each do |id|
-        cnn.exec("UPDATE directories SET short_id = ? WHERE id = ?", generate_short_id(cnn), id)
+      # Each update removes one row from the indexed NULL range.
+      loop do
+        ids = cnn.query_all("SELECT id FROM directories WHERE short_id IS NULL LIMIT 512", as: Int64)
+        break if ids.empty?
+        ids.each do |id|
+          result = cnn.exec("UPDATE directories SET short_id = ? WHERE id = ?", generate_short_id(cnn), id)
+          raise Doma::Error.new("could not assign short ID to directory #{id}") unless result.rows_affected == 1
+        end
       end
     end
 
