@@ -209,6 +209,7 @@ module Doma::CLI
 
         # Derive the footer and visible tags from the same SQL rows. With
         # @sets, count only surviving paths without running Git again.
+        grouped_paths = Groups.new if group_by_tag && paths_only && !git_sets
         entries = [] of Doma::Entry
         count_hidden = !include_expired && !json_mode && !pick_mode && !Doma::Logger.quiet?
         hidden_by_id = {} of Int64 => Int32
@@ -230,6 +231,11 @@ module Doma::CLI
             end
           end
           next unless matches
+          if grouped_paths
+            grouped_paths.add_path(entry)
+            written = true
+            next
+          end
           unless stream
             entries << entry
             next
@@ -242,6 +248,12 @@ module Doma::CLI
             puts render_row(entry, check_existence, color)
             missing += 1 if count_missing && gone?(entry.path)
           end
+        end
+
+        if grouped_paths
+          report_empty(db, tags, excludes, query, hidden) unless written
+          grouped_paths.emit_paths(sep)
+          return
         end
 
         if stream
@@ -282,6 +294,15 @@ module Doma::CLI
         else
           tags.each { |tag| (@buckets[tag] ||= [] of String) << row }
         end
+      end
+
+      # A path-only listing emits each directory at its first tag.
+      def add_path(entry : Doma::Entry)
+        (@buckets[entry.tags.first? || ""] ||= [] of String) << entry.path
+      end
+
+      def emit_paths(sep : Char)
+        each { |_, rows| rows.each { |path| STDOUT << path << sep } }
       end
 
       def each(&)
@@ -339,17 +360,9 @@ module Doma::CLI
     private def emit_paths(entries : Array(Doma::Entry), group_by_tag : Bool, null_sep : Bool)
       sep = null_sep ? '\0' : '\n'
       if group_by_tag
-        # A path is emitted at its first tag in lexical order. Listing
-        # rows already have sorted tags and arrive in path order.
-        buckets = {} of String => Array(String)
-        entries.each do |entry|
-          (buckets[entry.tags.first? || ""] ||= [] of String) << entry.path
-        end
-        untagged = buckets.delete("")
-        buckets.keys.sort!.each do |tag|
-          buckets[tag].each { |path| STDOUT << path << sep }
-        end
-        untagged.try &.each { |path| STDOUT << path << sep }
+        groups = Groups.new
+        entries.each { |entry| groups.add_path(entry) }
+        groups.emit_paths(sep)
       else
         entries.each { |e| STDOUT.print(e.path); STDOUT.print(sep) }
       end
