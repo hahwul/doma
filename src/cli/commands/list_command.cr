@@ -209,14 +209,14 @@ module Doma::CLI
 
         # Derive the footer and visible tags from the same SQL rows. With
         # @sets, count only surviving paths without running Git again.
-        grouped_paths = Groups.new if group_by_tag && paths_only && !git_sets
+        groups = Groups.new if group_by_tag
         entries = [] of Doma::Entry
         count_hidden = !include_expired && !json_mode && !pick_mode && !Doma::Logger.quiet?
         hidden_by_id = {} of Int64 => Int32
         hidden = 0_i64
         missing = 0
-        count_missing = !check_existence && !Doma::Logger.quiet?
-        color = stream && !paths_only && Doma::Logger.color_enabled?
+        count_missing = !paths_only && !json_mode && !check_existence && !Doma::Logger.quiet?
+        color = !json_mode && !paths_only && Doma::Logger.color_enabled?
         db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
           next unless failed.matches?(row.path)
           entry = include_expired ? row : row.active_at(now)
@@ -231,54 +231,56 @@ module Doma::CLI
             end
           end
           next unless matches
-          if grouped_paths
-            grouped_paths.add_path(entry)
-            written = true
-            next
-          end
-          unless stream
+          if git_sets || pick_mode
             entries << entry
             next
           end
 
           written = true
-          if paths_only
+          missing += 1 if count_missing && gone?(entry.path)
+          if groups
+            collect_group(groups, entry, json_mode, paths_only, check_existence, color)
+          elsif paths_only
             STDOUT << entry.path << sep
           else
             puts render_row(entry, check_existence, color)
+          end
+        end
+
+        if git_sets || pick_mode
+          entries = SweepArgs.apply_git_sets(entries, set_in, set_ex)
+          hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
+          if pick_mode
+            return run_pick(db, entries, pick_query, pick_override, tags, excludes, query)
+          end
+          written = !entries.empty?
+          if json_mode && !groups
+            JSON.build(STDOUT) do |json|
+              json.array { entries.each { |entry| write_row(json, entry, check_existence) } }
+            end
+            puts
+            return
+          end
+          entries.each do |entry|
             missing += 1 if count_missing && gone?(entry.path)
+            if groups
+              collect_group(groups, entry, json_mode, paths_only, check_existence, color)
+            elsif paths_only
+              STDOUT << entry.path << sep
+            else
+              puts render_row(entry, check_existence, color)
+            end
           end
         end
 
-        if grouped_paths
-          report_empty(db, tags, excludes, query, hidden) unless written
-          grouped_paths.emit_paths(sep)
-          return
-        end
-
-        if stream
-          if !written
-            report_empty(db, tags, excludes, query, hidden)
-          elsif !paths_only
-            print_ttl_footer(hidden)
-            print_missing_footer(missing)
-          end
-          return
-        end
-
-        entries = SweepArgs.apply_git_sets(entries, set_in, set_ex)
-        hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
-
-        if pick_mode
-          run_pick(db, entries, pick_query, pick_override, tags, excludes, query)
-        elsif json_mode
-          emit_json(entries, group_by_tag, check_existence)
-        elsif entries.empty?
+        if !written && !json_mode
           report_empty(db, tags, excludes, query, hidden)
-        elsif paths_only
-          emit_paths(entries, group_by_tag, null_sep)
-        else
-          emit_text(entries, group_by_tag, check_existence, hidden)
+          return
+        end
+        emit_groups(groups, json_mode, paths_only, sep, color) if groups
+        unless paths_only || json_mode
+          print_ttl_footer(hidden)
+          print_missing_footer(missing)
         end
       end
     end
@@ -313,24 +315,37 @@ module Doma::CLI
       end
     end
 
-    private def emit_json(entries : Array(Doma::Entry), group_by_tag : Bool, check_existence : Bool)
-      JSON.build(STDOUT) do |json|
-        if group_by_tag
-          groups = Groups.new
-          entries.each do |entry|
-            groups.add(entry.tags, JSON.build { |builder| write_row(builder, entry, check_existence) })
-          end
+    private def collect_group(groups, entry, json_mode, paths_only, check_existence, color)
+      if paths_only
+        groups.add_path(entry)
+      elsif json_mode
+        groups.add(entry.tags, JSON.build { |json| write_row(json, entry, check_existence) })
+      else
+        groups.add(entry.tags, render_row(entry, check_existence, color))
+      end
+    end
+
+    private def emit_groups(groups, json_mode, paths_only, sep, color)
+      if paths_only
+        groups.emit_paths(sep)
+      elsif json_mode
+        JSON.build(STDOUT) do |json|
           json.object do
             groups.each do |key, group|
-              # Each row is a complete object produced by JSON.build above.
+              # Only complete objects from JSON.build enter this branch.
               json.field(key) { json.array { group.each { |row| json.raw(row) } } }
             end
           end
-        else
-          json.array { entries.each { |e| write_row(json, e, check_existence) } }
+        end
+        puts
+      else
+        groups.each do |tag_key, group|
+          header = tag_key.empty? ? "(no tags)" : "##{tag_key}"
+          header = header.colorize(:yellow).bold.to_s if color
+          puts header
+          group.each { |row| STDOUT << "  " << row << '\n' }
         end
       end
-      puts
     end
 
     # Nothing matched: explain why (the empty_message), then layer on the
@@ -350,48 +365,6 @@ module Doma::CLI
       # does. Point them at the obvious next step.
       if tags.empty? && query.nil? && db.empty?
         STDERR.puts "  hint: try `doma add .` to register the current directory"
-      end
-    end
-
-    # Print paths only, one per line (or NUL-terminated for `-0`). Each
-    # value is *terminated* (not just separated) by the chosen delimiter,
-    # matching `find -print0` semantics so xargs -0 sees a clean N-record
-    # stream.
-    private def emit_paths(entries : Array(Doma::Entry), group_by_tag : Bool, null_sep : Bool)
-      sep = null_sep ? '\0' : '\n'
-      if group_by_tag
-        groups = Groups.new
-        entries.each { |entry| groups.add_path(entry) }
-        groups.emit_paths(sep)
-      else
-        entries.each { |e| STDOUT.print(e.path); STDOUT.print(sep) }
-      end
-    end
-
-    # Default human-facing listing: the short_id / path / tags columns
-    # (optionally grouped under tag headers), then the two footers that
-    # surface what the default view hides — TTL-expired tags and missing
-    # paths — alongside the flag that would reveal each.
-    private def emit_text(entries : Array(Doma::Entry), group_by_tag : Bool, check_existence : Bool, hidden : Int64)
-      color = Doma::Logger.color_enabled?
-      if group_by_tag
-        groups = Groups.new
-        entries.each { |entry| groups.add(entry.tags, render_row(entry, check_existence, color)) }
-        groups.each do |tag_key, group|
-          header = tag_key.empty? ? "(no tags)" : "##{tag_key}"
-          header = header.colorize(:yellow).bold.to_s if color
-          puts header
-          group.each { |row| STDOUT << "  " << row << '\n' }
-        end
-      else
-        entries.each { |e| puts render_row(e, check_existence, color) }
-      end
-
-      print_ttl_footer(hidden)
-
-      # Count once per directory even if it appeared in multiple groups.
-      unless check_existence || Doma::Logger.quiet?
-        print_missing_footer(entries.count { |e| gone?(e.path) })
       end
     end
 
