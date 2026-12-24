@@ -69,6 +69,13 @@ module Doma::CLI
         @paths = Doma::LastRun.failed.to_set if @required || @excluded
       end
 
+      # Reserve one bind for a possible tag predicate. A larger set
+      # still uses one ordered read with the membership check below.
+      def scope : Set(String)?
+        paths = @paths
+        paths if @required && paths && paths.size < Doma::Sql::MAX_BINDS
+      end
+
       def matches?(path : String) : Bool
         paths = @paths
         return true unless paths
@@ -86,7 +93,7 @@ module Doma::CLI
       excludes, set_ex = split_sets(excludes)
       failed = FailedFilter.new(set_in, set_ex)
       entries = [] of Doma::Entry
-      db.each_directory(includes.first?, sort: sort) do |entry|
+      db.each_directory(includes.first?, sort: sort, paths: failed.scope) do |entry|
         next unless failed.matches?(entry.path)
         entries << entry if Doma::TagGlob.satisfy?(entry.tags, includes, excludes)
       end

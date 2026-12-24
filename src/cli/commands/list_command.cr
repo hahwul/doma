@@ -210,7 +210,7 @@ module Doma::CLI
         missing = 0
         count_missing = !check_existence && !Doma::Logger.quiet?
         color = stream && !paths_only && Doma::Logger.color_enabled?
-        db.each_listing(tag_in.first?, by) do |row|
+        db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
           next unless failed.matches?(row.path)
           entry = include_expired ? row : row.active_at(now)
           if count_hidden && (expired = row.tags.size - entry.tags.size) > 0

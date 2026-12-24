@@ -23,10 +23,10 @@ class Doma::Database
 
   # Narrow to unique directory ids before collecting their tags. A glob
   # matching several tags must only hydrate each directory once.
-  def each_directory(tag : String? = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false, &)
+  def each_directory(tag : String? = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false, paths : Set(String)? = nil, &)
     tag_select = include_expired ? TAGS_GROUP_CONCAT_ALL : TAGS_GROUP_CONCAT_ACTIVE
-    scope = directory_scope(tag, include_expired)
-    @db.query_each(<<-SQL, args: tag ? [tag] : nil) do |row|
+    scope, args = directory_scope(tag, include_expired, paths)
+    @db.query_each(<<-SQL, args: args) do |row|
       SELECT #{ENTRY_COLUMNS}, #{tag_select}
       FROM directories d
       #{scope}
@@ -36,12 +36,22 @@ class Doma::Database
     end
   end
 
-  private def directory_scope(tag : String?, include_expired : Bool) : String
-    return "" unless tag
-    op = TagGlob.pattern?(tag) ? "GLOB" : "="
-    expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
-    "WHERE d.id IN (SELECT dt.directory_id FROM directory_tags dt " \
-    "JOIN tags t ON t.id = dt.tag_id WHERE t.name #{op} ?#{expiry})"
+  private def directory_scope(tag : String?, include_expired : Bool, paths : Set(String)?)
+    args = tag ? [tag] : [] of String
+    scope = ""
+    if tag
+      op = TagGlob.pattern?(tag) ? "GLOB" : "="
+      expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+      scope = "WHERE d.id IN (SELECT dt.directory_id FROM directory_tags dt " \
+              "JOIN tags t ON t.id = dt.tag_id WHERE t.name #{op} ?#{expiry})"
+    end
+    if paths
+      return {"WHERE 0", [] of String} if paths.empty?
+      scope += tag ? " AND " : "WHERE "
+      scope += "d.path IN (#{Sql.placeholders_for(paths.size)})"
+      args.concat(paths)
+    end
+    {scope, args}
   end
 
   # A single exact tag cannot duplicate paths. Join it directly to
@@ -103,9 +113,9 @@ class Doma::Database
   # Include lapsed tags so the caller can derive both the visible rows and
   # the expiry footer from the same snapshot. IN prevents duplicate rows
   # when a glob matches more than one tag on the same directory.
-  def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, &)
-    scope = directory_scope(tag, include_expired: true)
-    each_tagged_entry(@db, scope, tag ? [tag] : nil, order_clause(sort)) { |entry| yield entry }
+  def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, &)
+    scope, args = directory_scope(tag, true, paths)
+    each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry }
   end
 
   # Read the directory columns just once per group. The two LEFT JOINs
