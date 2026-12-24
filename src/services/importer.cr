@@ -132,8 +132,7 @@ module Doma
           ttls = {} of String => Int64?
           entry.tags.each do |raw|
             ttl = entry.expirations.try(&.[raw]?)
-            parts = raw.split(',').map { |part| legacy_tag(part, entry.path, skipped_messages) }
-            Doma::Validator.tags!(parts).each do |tag|
+            each_tag(raw, entry.path, skipped_messages) do |tag|
               ttls[tag] = ttls.has_key?(tag) ? longer_ttl(ttls[tag], ttl) : ttl
             end
           end
@@ -166,6 +165,18 @@ module Doma
 
       # The same path listed twice is still one clone.
       Result.new(added + updated, skipped, mode == Mode::Replace, added, updated, clonable.uniq(&.[0]))
+    end
+
+    # Exports normally contain one tag per value. Keep the legacy
+    # comma-separated case and its warning order for older snapshots.
+    private def each_tag(raw : String, path : String, messages : Array(String), &)
+      if raw.includes?(',')
+        parts = raw.split(',').map! { |part| legacy_tag(part, path, messages) }
+        Doma::Validator.tags!(parts).each { |tag| yield tag }
+      else
+        tag = legacy_tag(raw, path, messages)
+        yield Doma::Validator.tag!(tag) unless tag.empty?
+      end
     end
 
     # nil (permanent) beats any TTL; otherwise the later deadline wins.
