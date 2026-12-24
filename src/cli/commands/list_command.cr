@@ -154,12 +154,12 @@ module Doma::CLI
         written = false
         # A noninteractive pick only needs the first path and a count.
         # Auto must still reject ambiguity, even in quiet mode.
-        if pick_mode && !dynamic && !query && !pick_query && SweepArgs.project_paths?(tag_in, tag_ex)
+        if pick_mode && !dynamic
           mode = pick_override.as?(Doma::Settings::SelectorMode) || Doma::Settings.current.selector
           if mode.first? || (mode.auto? && !STDIN.tty?)
             first = nil
             count = 0
-            db.each_path(tag_in, tag_ex, by, include_expired) do |path|
+            each_pick_path(db, filter, pick_query, by, include_expired) do |path|
               first ||= path
               count += 1
               break if mode.first? && Doma::Logger.quiet?
@@ -374,6 +374,27 @@ module Doma::CLI
       !Dir.exists?(path)
     rescue File::Error
       false
+    end
+
+    private def each_pick_path(db, filter, pick_query, by, include_expired, &)
+      if !filter.query && !pick_query && SweepArgs.project_paths?(filter.includes, filter.excludes)
+        return db.each_path(filter.includes, filter.excludes, by, include_expired) { |path| yield path }
+      end
+
+      # Keep the distinction between an empty selector and a secondary
+      # --query that eliminated every candidate.
+      term = pick_query.try(&.unicode_normalize(:nfc).downcase)
+      candidates = matched = false
+      db.each_directory(filter.includes.first?, sort: by, include_expired: include_expired) do |entry|
+        next unless filter.matches?(entry)
+        candidates = true
+        next if term && !Doma::TUI::Query.contains?(entry, term)
+        matched = true
+        yield entry.path
+      end
+      if candidates && !matched
+        raise Doma::NotFoundError.new("no directories match '#{pick_query}'")
+      end
     end
 
     # Narrow the filtered entries down to one path and print it to stdout.
