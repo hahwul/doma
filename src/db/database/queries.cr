@@ -37,16 +37,20 @@ class Doma::Database
   end
 
   private def directory_scope(tag : String?, include_expired : Bool, paths : Set(String)?)
+    return {"WHERE 0", [] of String} if paths && paths.empty?
     args = tag ? [tag] : [] of String
     scope = ""
     if tag
       op = TagGlob.pattern?(tag) ? "GLOB" : "="
       expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
-      scope = "WHERE d.id IN (SELECT dt.directory_id FROM directory_tags dt " \
-              "JOIN tags t ON t.id = dt.tag_id WHERE t.name #{op} ?#{expiry})"
+      # A short retry list should probe only those directories, even
+      # when the tag belongs to the entire catalog.
+      scope = paths ? "WHERE EXISTS (SELECT 1" : "WHERE d.id IN (SELECT dt.directory_id"
+      scope += " FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id WHERE "
+      scope += "dt.directory_id = d.id AND " if paths
+      scope += "t.name #{op} ?#{expiry})"
     end
     if paths
-      return {"WHERE 0", [] of String} if paths.empty?
       scope += tag ? " AND " : "WHERE "
       scope += "d.path IN (#{Sql.placeholders_for(paths.size)})"
       args.concat(paths)

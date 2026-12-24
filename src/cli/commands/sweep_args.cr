@@ -49,24 +49,18 @@ module Doma::CLI
       "@behind" => ->(s : Doma::GitStatus::Status) { s.behind > 0 },
     }
 
-    # Only exact tags can be answered entirely by the path projection.
-    # The regular reader handles strict globs, dynamic sets and requests
-    # larger than SQLite's portable bind budget.
-    def self.literal_paths?(includes : Array(String), excludes : Array(String)) : Bool
-      includes.size + excludes.size <= Doma::Sql::MAX_BINDS &&
-        {includes, excludes}.all? { |tags| tags.none? { |t| t.starts_with?('@') || Doma::TagGlob.pattern?(t) } }
-    end
-
+    # A single glob is checked against its matching tag names. More
+    # complex projections require literal tags within SQLite's bind limit.
     def self.project_paths?(includes : Array(String), excludes : Array(String)) : Bool
       return !includes.first.starts_with?('@') if includes.size == 1 && excludes.empty?
-      literal_paths?(includes, excludes)
+      includes.size + excludes.size <= Doma::Sql::MAX_BINDS &&
+        {includes, excludes}.all? { |tags| tags.none? { |t| t.starts_with?('@') || Doma::TagGlob.pattern?(t) } }
     end
 
     # File membership is cheap enough to check while reading each row.
     # Keep a single snapshot even when the last run is being rewritten.
     struct FailedFilter
-      getter paths : Set(String)?
-      getter? required : Bool
+      @paths : Set(String)?
 
       def initialize(includes : Array(String), excludes : Array(String))
         @required = includes.includes?("@failed")
@@ -117,8 +111,7 @@ module Doma::CLI
       {tags, sets}
     end
 
-    # A worker owns one path and reuses its
-    # status for both include and exclude predicates, in selector order.
+    # Each worker reuses its status for both include and exclude predicates.
     def self.apply_git_sets(entries : Array(Doma::Entry), includes : Array(String), excludes : Array(String),
                         jobs : Int32? = nil) : Array(Doma::Entry)
       return entries if includes.empty? && excludes.empty?
