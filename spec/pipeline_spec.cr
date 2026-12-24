@@ -90,7 +90,12 @@ describe "literal path filters" do
       db.add("/p/b", ["c", "b"], validate_path: false)
       db.add("/p/c", ["a", "b"], validate_path: false)
       db.add("/p/d", ["a"], validate_path: false)
-      run_doma(Doma::Config.home, %w[list --by tag -0]).should eq("/p/c\0/p/d\0/p/b\0/p/a\0")
+      db.add("/p/a", ["a"], validate_path: false, expires_at: 1_i64)
+      args = %w[list --by tag -0]
+      expected = "/p/c\0/p/d\0/p/b\0/p/a\0"
+      run_doma(Doma::Config.home, args).should eq(expected)
+      run_doma(Doma::Config.home, args + ["-x", "other"]).should eq(expected)
+      run_doma(Doma::Config.home, args + ["--include-expired"]).should eq("/p/a\0/p/c\0/p/d\0/p/b\0")
     end
   end
 

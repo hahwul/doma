@@ -59,6 +59,21 @@ class Doma::Database
     end
   end
 
+  # A grouped path appears exactly once under its earliest visible tag.
+  # Keep untagged and fully expired paths in the final group.
+  def each_grouped_path(include_expired : Bool, &)
+    expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+    @db.query_each(<<-SQL) do |row|
+      SELECT d.path FROM directories d
+      LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry}
+      LEFT JOIN tags t ON t.id = dt.tag_id
+      GROUP BY d.id
+      ORDER BY MIN(t.name) IS NULL, MIN(t.name), d.path
+      SQL
+      yield row.read(String)
+    end
+  end
+
   # The directory/tag pair is unique, so matching N distinct includes
   # requires N live associations. Exclusions reject any match. The
   # non-null directory_id makes NOT IN safe even for untagged paths.

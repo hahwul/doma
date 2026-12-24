@@ -168,6 +168,15 @@ module Doma::CLI
           return run_pick(db, [] of Doma::Entry, pick_query, pick_override, tags, excludes, query)
         end
 
+        if paths_only && group_by_tag && !query && tags.empty? && excludes.empty?
+          db.each_grouped_path(include_expired) do |path|
+            STDOUT << path << sep
+            written = true
+          end
+          report_empty(db, tags, excludes, query, 0_i64) unless written
+          return
+        end
+
         if paths_only && stream && !query && SweepArgs.literal_paths?(tag_in, tag_ex)
           db.each_path(tag_in, tag_ex, by, include_expired) do |path|
             STDOUT << path << sep
