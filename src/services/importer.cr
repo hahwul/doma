@@ -177,9 +177,11 @@ module Doma
     # can still sit in an upgraded DB and its exports. Normalize them so
     # restoring that backup doesn't skip the whole directory.
     private def legacy_tag(raw : String, path : String, messages : Array(String)) : String
-      fixed = raw.strip.squeeze('/').rstrip('/')
-      return raw if fixed.empty? || fixed == raw.strip
-      messages << "import: renamed legacy tag '#{raw.strip}' to '#{fixed}' on #{path}"
+      stripped = raw.strip
+      return stripped unless stripped.ends_with?('/') || stripped.includes?("//")
+      fixed = stripped.squeeze('/').rstrip('/')
+      return stripped if fixed.empty?
+      messages << "import: renamed legacy tag '#{stripped}' to '#{fixed}' on #{path}"
       fixed
     end
   end
