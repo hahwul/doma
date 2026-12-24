@@ -132,10 +132,11 @@ module Doma::CLI
     # Why an include came back empty: a did-you-mean for the first tag
     # that doesn't exist, or a note that `@failed` has nothing in it. A
     # known tag in an empty AND is a legitimate result, not a typo.
-    def self.miss_hint(includes : Array(String), catalog : Array(String)) : String?
-      known = catalog.to_set
+    def self.miss_hint(includes : Array(String), db : Doma::Database) : String?
+      catalog = nil
       includes.each do |t|
-        next if known.includes?(t) || t.starts_with?('@')
+        next if t.starts_with?('@') || Doma::TagGlob.pattern?(t) || db.tag_exists?(t)
+        catalog ||= db.tag_names
         if hint = Doma::Suggester.tag_hint_for(t, catalog)
           return hint
         end

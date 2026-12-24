@@ -284,7 +284,7 @@ module Doma::CLI
       # Only suggest for literal (non-glob) tag names that aren't in
       # the catalog at all. An empty AND intersection between two
       # known tags is a legitimate result, not a typo.
-      if !tags.empty? && (hint = SweepArgs.miss_hint(tags, db.tag_names))
+      if !tags.empty? && (hint = SweepArgs.miss_hint(tags, db))
         Doma::Logger.detail(hint)
       end
       # First-run cue: an unfiltered, empty DB is almost always a
@@ -479,7 +479,7 @@ module Doma::CLI
         end
         return "to register this path, run: doma add #{candidate}"
       end
-      SweepArgs.miss_hint(tags.empty? ? [candidate] : tags, db.tag_names)
+      SweepArgs.miss_hint(tags.empty? ? [candidate] : tags, db)
     end
 
     private def path_like?(input : String) : Bool

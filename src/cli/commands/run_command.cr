@@ -240,7 +240,7 @@ module Doma::CLI
     private def no_targets!(db : Doma::Database, tags : Array(String), excludes : Array(String)) : NoReturn
       raise Doma::NotFoundError.new(
         "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
-        hint: SweepArgs.miss_hint(tags, db.tag_names)
+        hint: SweepArgs.miss_hint(tags, db)
       )
     end
 
