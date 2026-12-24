@@ -271,12 +271,38 @@ module Doma::CLI
       end
     end
 
+    # One string per directory, shared by every group it belongs to.
+    # Rows arrive in path order. The empty key is always emitted last.
+    private class Groups
+      @buckets = {} of String => Array(String)
+
+      def add(tags : Array(String), row : String)
+        if tags.empty?
+          (@buckets[""] ||= [] of String) << row
+        else
+          tags.each { |tag| (@buckets[tag] ||= [] of String) << row }
+        end
+      end
+
+      def each(&)
+        @buckets.keys.sort!.each do |tag|
+          yield tag, @buckets[tag] unless tag.empty?
+        end
+        yield "", @buckets[""] if @buckets.has_key?("")
+      end
+    end
+
     private def emit_json(entries : Array(Doma::Entry), group_by_tag : Bool, check_existence : Bool)
       JSON.build(STDOUT) do |json|
         if group_by_tag
+          groups = Groups.new
+          entries.each do |entry|
+            groups.add(entry.tags, JSON.build { |builder| write_row(builder, entry, check_existence) })
+          end
           json.object do
-            group_entries_by_tag(entries).each do |key, group|
-              json.field(key) { json.array { group.each { |e| write_row(json, e, check_existence) } } }
+            groups.each do |key, group|
+              # Each row is a complete object produced by JSON.build above.
+              json.field(key) { json.array { group.each { |row| json.raw(row) } } }
             end
           end
         else
