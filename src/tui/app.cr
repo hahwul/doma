@@ -47,7 +47,7 @@ module Doma
         # is entered would leave the terminal broken (run's ensure isn't
         # reached yet).
         @query = query
-        @scored = Query.filter(@entries, Query.parse(@query))
+        @scored = Query::Results.new(@entries, @query)
         @termisu = Termisu.new
         @cursor = 0
         @offset = 0
@@ -195,12 +195,12 @@ module Doma
       end
 
       private def refilter
-        @scored = Query.filter(@entries, Query.parse(@query))
+        @scored = Query::Results.new(@entries, @query)
         @cursor = 0
         @offset = 0
       rescue ex : Doma::ValidationError
         # e.g. an over-long `tag:` glob — report inline, keep the session.
-        @scored = [] of Query::Scored
+        @scored = Query::Results.new([] of Doma::Entry, "")
         set_status(ex.message || "invalid query", error: true)
       end
 

@@ -31,6 +31,28 @@ module Doma
 
       record Scored, entry : Entry, score : Int32, positions : Array(Int32)
 
+      # Keep the original recency list when the search box is empty.
+      # Only visible rows need a Scored wrapper in that case.
+      struct Results
+        include Indexable(Scored)
+
+        def initialize(@entries : Array(Entry), query : String)
+          @scores = Query.filter(@entries, Query.parse(query)) unless query.empty?
+        end
+
+        def size : Int32
+          @scores.try(&.size) || @entries.size
+        end
+
+        def unsafe_fetch(index : Int) : Scored
+          if scores = @scores
+            scores.unsafe_fetch(index)
+          else
+            Scored.new(@entries.unsafe_fetch(index), 0, [] of Int32)
+          end
+        end
+      end
+
       def parse(raw : String) : Parsed
         tag_includes = [] of String
         tag_excludes = [] of String
