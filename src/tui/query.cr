@@ -87,16 +87,23 @@ module Doma
         # ownership of the buffer only when a match survives.
         positions = [] of Int32
 
+        has_tags = !parsed.tag_includes.empty? || !parsed.tag_excludes.empty?
         needs_sort = false
         entries.each do |entry|
-          next unless TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
+          next if has_tags && !TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
           next unless id_satisfy?(entry, parsed)
 
-          positions.clear
-          if result = score_entry(entry, patterns, positions)
-            needs_sort = true if !scored.empty? && result.score > scored.last.score
-            scored << result
+          if patterns.empty?
+            scored << Scored.new(entry, 0, [] of Int32)
+            next
+          end
+
+          if total = score_path(entry.path, patterns, positions)
+            needs_sort = true if !scored.empty? && total > scored.last.score
+            scored << Scored.new(entry, total, positions)
             positions = [] of Int32
+          else
+            positions.clear unless positions.empty?
           end
         end
 
@@ -144,11 +151,9 @@ module Doma
         end
       end
 
-      private def score_entry(entry : Entry, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)) : Scored?
-        return Scored.new(entry, 0, positions) if patterns.empty?
-
+      private def score_path(path : String, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)) : Int32?
         # Match the same NFC path the TUI draws, including on macOS.
-        path = entry.path.unicode_normalize(:nfc)
+        path = path.unicode_normalize(:nfc)
         total = 0
         patterns.each do |pattern|
           score = pattern.append_score(path, positions)
@@ -156,7 +161,7 @@ module Doma
           total += score
         end
         positions.uniq!.sort! if patterns.size > 1
-        Scored.new(entry, total, positions)
+        total
       end
 
       private def strip_prefix(token : String, prefix : String) : String?

@@ -68,18 +68,20 @@ module Doma
         def append_score(target : String, positions : Array(Int32)) : Int32?
           return 0 if @chars.empty?
           start = positions.size
+          matched = 0
+          wanted = @chars.first
 
           total = 0
           gap_total = 0
           previous = '\0'
 
           target.each_char_with_index do |char, index|
-            if char.downcase == @chars[positions.size - start]
+            if char.downcase == wanted
               total += MATCH
               total += BOUNDARY if index == 0 || BOUNDARY_BEFORE.includes?(previous)
               total += CAMEL if index > 0 && char.uppercase? && previous.lowercase?
 
-              if positions.size > start
+              if matched > 0
                 gap = index - positions.last - 1
                 total += CONSECUTIVE if gap == 0
                 gap_total += gap
@@ -88,11 +90,13 @@ module Doma
               end
 
               positions << index
-              break if positions.size - start == @chars.size
+              matched += 1
+              break if matched == @chars.size
+              wanted = @chars[matched]
             end
             previous = char
           end
-          return unless positions.size - start == @chars.size
+          return unless matched == @chars.size
 
           total -= Math.min(gap_total * GAP_PENALTY, GAP_CAP)
           # Greedy matches are strictly increasing, so only the first matters.
