@@ -323,7 +323,7 @@ class Doma::Database
     recent : Array(NamedTuple(path: String, created_at: Int64)),
     most_used : Array(NamedTuple(path: String, last_used_at: Int64))
 
-  def stats(top_n : Int32 = 10, recent_n : Int32 = 5, used_n : Int32 = 5) : Stats
+  def stats(top_n : Int32 = 10, recent_n : Int32 = 5, used_n : Int32 = 5, *, group_prefix : Bool = false) : Stats
     total_dirs = @db.scalar("SELECT COUNT(*) FROM directories").as(Int64)
     # Count only tags with at least one active association, so the
     # headline number matches the `Top tags` rows below (and `doma tags`)
@@ -332,19 +332,26 @@ class Doma::Database
       "SELECT COUNT(*) FROM tags t WHERE #{ACTIVE_TAG}"
     ).as(Int64)
 
-    # Same expired-aware counting as `all_tags`: ignore expired
-    # associations and drop tags left with none.
-    top = @db.query_all(
-      <<-SQL, top_n, as: {String, Int64}
-        SELECT t.name, COUNT(dt.directory_id) AS cnt
-        FROM tags t
-        LEFT JOIN directory_tags dt ON dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
-        GROUP BY t.id
-        HAVING cnt > 0
-        ORDER BY cnt DESC, t.name ASC
-        LIMIT ?
+    # Count live bindings per tag first. Prefix rollups must happen
+    # before LIMIT, and a bare tag stays separate from its descendants.
+    counts = <<-SQL
+      SELECT t.name AS tag, COUNT(dt.directory_id) AS cnt
+      FROM tags t
+      LEFT JOIN directory_tags dt ON dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
+      GROUP BY t.id
+      HAVING cnt > 0
+      SQL
+    if group_prefix
+      counts = <<-SQL
+        SELECT CASE WHEN instr(tag, '/') = 0 THEN tag
+                    ELSE substr(tag, 1, instr(tag, '/')) || '*' END AS tag_group,
+               SUM(cnt) AS cnt
+        FROM (#{counts})
+        GROUP BY tag_group
         SQL
-    ).map { |row| TagSummary.new(row[0], row[1]) }
+    end
+    top = @db.query_all("#{counts} ORDER BY cnt DESC, 1 ASC LIMIT ?", top_n, as: {String, Int64})
+      .map { |row| TagSummary.new(row[0], row[1]) }
 
     recent = @db.query_all(
       <<-SQL, recent_n, as: {String, Int64}

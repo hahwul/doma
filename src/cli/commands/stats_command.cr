@@ -46,20 +46,13 @@ module Doma::CLI
       parser.parse(args)
 
       Doma::Database.open do |db|
-        # When rolling up by prefix, ask the database for *all* tags
-        # before we collapse — otherwise a `top_n` truncation could
-        # silently drop a leaf that would have changed a parent's total.
-        # Cheap enough; tag tables stay tiny in real use.
-        effective_top_n = group_prefix ? Int32::MAX : top_n
-        stats = db.stats(top_n: effective_top_n, recent_n: recent_n, used_n: used_n)
-
-        rendered_top = group_prefix ? roll_up_by_prefix(stats.top_tags, top_n) : stats.top_tags
+        stats = db.stats(top_n: top_n, recent_n: recent_n, used_n: used_n, group_prefix: group_prefix)
 
         if json_mode
           payload = {
             "total_directories" => stats.total_directories,
             "total_tags"        => stats.total_tags,
-            "top_tags"          => rendered_top.map { |t| {"name" => t.name, "count" => t.count} },
+            "top_tags"          => stats.top_tags.map { |t| {"name" => t.name, "count" => t.count} },
             "recent"            => stats.recent.map { |r| {"path" => r[:path], "created_at" => r[:created_at]} },
             "most_used"         => stats.most_used.map { |r| {"path" => r[:path], "last_used_at" => r[:last_used_at]} },
           }
@@ -67,7 +60,7 @@ module Doma::CLI
           return
         end
 
-        render_text(stats, rendered_top, group_prefix)
+        render_text(stats, group_prefix)
       end
     end
 
@@ -77,25 +70,8 @@ module Doma::CLI
       n
     end
 
-    # Collapse hierarchical tags by their first `/` segment. `crystal/web`,
-    # `crystal/cli`, `crystal/lib` all roll up under `crystal/*` with the
-    # summed count. Bare tags (no `/`) stay as themselves. The chart
-    # otherwise drowns out cohesive group totals — `crystal:3` next to
-    # `a/b/c/d/e/f:1` and `bookmark:1` doesn't help a user gauge what
-    # they actually work on.
-    private def roll_up_by_prefix(tags : Array(Doma::Database::TagSummary), limit : Int32) : Array(Doma::Database::TagSummary)
-      buckets = Hash(String, Int64).new(0_i64)
-      tags.each do |t|
-        head, sep, _ = t.name.partition('/')
-        buckets[sep.empty? ? t.name : "#{head}/*"] += t.count
-      end
-      buckets.to_a
-        .sort_by! { |(name, count)| {-count, name} }
-        .first(limit)
-        .map { |(name, count)| Doma::Database::TagSummary.new(name, count) }
-    end
-
-    private def render_text(stats : Doma::Database::Stats, top_tags : Array(Doma::Database::TagSummary), group_prefix : Bool)
+    private def render_text(stats : Doma::Database::Stats, group_prefix : Bool)
+      top_tags = stats.top_tags
       color = Doma::Logger.color_enabled?
       label = ->(s : String) { color ? s.colorize(:cyan).bold.to_s : s }
 
