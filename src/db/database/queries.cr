@@ -369,14 +369,17 @@ class Doma::Database
     recent : Array(NamedTuple(path: String, created_at: Int64)),
     most_used : Array(NamedTuple(path: String, last_used_at: Int64))
 
+  # Keep both totals on the same snapshot. Only tags with a live
+  # association contribute to the headline count.
+  def totals : {Int64, Int64}
+    @db.query_one(
+      "SELECT (SELECT COUNT(*) FROM directories), (SELECT COUNT(*) FROM tags t WHERE #{ACTIVE_TAG})",
+      as: {Int64, Int64}
+    )
+  end
+
   def stats(top_n : Int32 = 10, recent_n : Int32 = 5, used_n : Int32 = 5, *, group_prefix : Bool = false) : Stats
-    total_dirs = @db.scalar("SELECT COUNT(*) FROM directories").as(Int64)
-    # Count only tags with at least one active association, so the
-    # headline number matches the `Top tags` rows below (and `doma tags`)
-    # rather than including tags whose only association has expired.
-    total_tags = @db.scalar(
-      "SELECT COUNT(*) FROM tags t WHERE #{ACTIVE_TAG}"
-    ).as(Int64)
+    total_dirs, total_tags = totals
 
     # Count live bindings per tag first. Prefix rollups must happen
     # before LIMIT, and a bare tag stays separate from its descendants.
