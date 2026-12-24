@@ -77,6 +77,8 @@ module Doma::CLI
         %w[-t --tag --ttl --tmp --auto-tag --no-auto-tag --git-tag --no-git-tag --project-tag --no-project-tag -r --recursive -n --dry-run --json -h --help]),
       CmdSpec.new("mark", "Tag cwd with temporary (7d) tags",
         %w[-t --tag -p --path --ttl -h --help]),
+      CmdSpec.new("pin", "Save a selection as a new temporary tag",
+        %w[-t --tag -x --exclude --ttl -n --dry-run --json -h --help]),
       CmdSpec.new("rm", "Remove tag(s) or the path itself",
         %w[-t --tag --hard -h --help]),
       CmdSpec.new("prune", "Bulk-delete missing paths or expired tags",
@@ -130,7 +132,7 @@ module Doma::CLI
 
     # Subcommands whose selector accepts `@sets` next to tags (and the
     # space-joined names to offer there).
-    private SET_CMDS  = %w[list ls run status]
+    private SET_CMDS  = %w[list ls run status pin]
     private SET_NAMES = SweepArgs::SETS.keys.join(' ')
 
     # Subcommands whose first positional is a known directory path.

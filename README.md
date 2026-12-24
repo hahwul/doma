@@ -47,6 +47,7 @@ It is not a frecency jumper: doma never adds a directory on its own, and a direc
 - Glob filter on tags (`list -t 'work/*'`, `run 'work/*' -- cmd`) — shell-style: `*` matches within one segment, `**` crosses `/`, `?` is a single non-`/` character
 - Hierarchical tag display (`tags --tree`)
 - TTL on tags: `--ttl 30m | 1h | 7d | 2w`, `--tmp` for the 7-day default, `mark` for the cwd + 7-day shortcut
+- `doma pin retry/build -t @failed --ttl 1d` saves the current failures under a new temporary tag so you can retry them after other runs
 - Stable 7-char `short_id` per directory — survives renames; usable via `rm <id>` and `trash restore <id>`
 
 ### Navigation & operations

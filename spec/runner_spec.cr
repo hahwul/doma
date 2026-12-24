@@ -82,7 +82,7 @@ describe "Runner dispatch" do
     # `cd` lives in the shell wrapper, not the binary — so it's not
     # in the dispatched-command listing. The shell-wrapper section of
     # the banner is asserted separately below.
-    %w[add mark rm move tags rename list stats run export import setup].each do |cmd|
+    %w[add mark pin rm move tags rename list stats run export import setup].each do |cmd|
       r[:out].should contain(cmd)
     end
   end

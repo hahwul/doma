@@ -50,6 +50,26 @@ For a custom lifetime, pass `--ttl`:
 doma mark spike --ttl 4h
 ```
 
+## Save a selection with `pin`
+
+Each completed `doma run` replaces `@failed`. A dry run leaves it intact. Before running another command across your projects, save the current failures for later.
+
+```bash
+doma pin retry/build -t @failed --ttl 1d
+doma run docs -- make check
+doma run retry/build -- make test
+```
+
+You can also save the repositories that have uncommitted changes today. Preview the selection, then create a seven-day review tag.
+
+```bash
+doma pin review -t 'work/*' -t @dirty -x archived --dry-run
+doma pin review -t 'work/*' -t @dirty -x archived
+doma status review
+```
+
+The tag stays on those directories even after you commit the changes. Only tag membership is saved. Use a new name for each selection. An expired tag still reserves its name until you run `doma prune --expired`.
+
 ## What "expired" means
 
 When a tag expires, doma hides that tag on the directory by default.

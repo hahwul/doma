@@ -1,6 +1,35 @@
 require "./spec_helper"
 
 describe "Batched SQLite operations" do
+  it "pins in batches with one expiry and rolls back if the last registration moved" do
+    with_temp_db do |db|
+      db.transaction do |cnn|
+        510.times { |i| db.add_tx(cnn, "/pin/#{i}", ["work"], validate_path: false) }
+      end
+      entries = db.directories("work")
+      deadline = db.pin("review", entries, 3600_i64)
+      db.directories("review").size.should eq(entries.size)
+      db.tag_expirations_bulk(entries.map(&.id)).values.uniq!.should eq([{"review" => deadline}])
+
+      db.move_path(entries.last.path, "/pin/moved", validate_path: false)
+      expect_raises(Doma::ConflictError) { db.pin("stale", entries, 60_i64) }
+      db.tag_exists?("stale").should be_false
+    end
+  end
+
+  it "refuses a new registration at the same path and a tag created after selection" do
+    with_temp_db do |db|
+      db.add("/pin/a", ["work"], validate_path: false)
+      entries = db.directories("work")
+      db.remove_path("/pin/a")
+      id = db.add("/pin/a", ["later"], validate_path: false)
+      expect_raises(Doma::ConflictError) { db.pin("stale", entries, 60_i64) }
+      expect_raises(Doma::ConflictError) { db.pin("later", db.directories, 60_i64) }
+      db.tag_expirations(id).should be_empty
+      db.tag_names.should eq(["later"])
+    end
+  end
+
   it "counts each id once and returns the requested TTLs on both sides of a batch boundary" do
     with_temp_db do |db|
       past = Time.utc.to_unix - 60
