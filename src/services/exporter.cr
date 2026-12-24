@@ -87,10 +87,11 @@ module Doma
       # Finish the read before running any potentially slow git probes.
       if portable
         home = Doma::Validator.canonicalize("~")
+        home_prefix = "#{home}/"
         entries.each do |entry|
           path = entry.path
           entry.remote = Doma::GitDetector.origin_url(path)
-          entry.path = path == home ? "~" : path.starts_with?("#{home}/") ? "~#{path[home.size..]}" : path
+          entry.path = path == home ? "~" : path.starts_with?(home_prefix) ? "~#{path.byte_slice(home.bytesize..)}" : path
         end
       end
       Snapshot.new(entries)
