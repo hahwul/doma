@@ -60,15 +60,20 @@ class Doma::Database
       # report what was swept. Deferring this to after the DELETE
       # would lose them; the JOIN is cheap because the WHERE filters
       # to already-expired rows only.
+      previous_id = nil
+      path = ""
       cnn.query_each(<<-SQL, now) do |row|
-        SELECT d.path, t.name
+        SELECT d.id, t.name, d.path
         FROM directory_tags dt
         INNER JOIN directories d ON d.id = dt.directory_id
         INNER JOIN tags t ON t.id = dt.tag_id
         WHERE dt.expires_at IS NOT NULL AND dt.expires_at <= ?
         ORDER BY d.path, t.name
         SQL
-        removed << ExpiredAssoc.new(row.read(String), row.read(String))
+        id, tag = row.read(Int64, String)
+        path = row.read(String) if previous_id != id
+        previous_id = id
+        removed << ExpiredAssoc.new(path, tag)
       end
       next if removed.empty?
 
