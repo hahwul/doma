@@ -54,12 +54,22 @@ module Doma
 
       unless input.includes?('/')
         prefix = "#{input}/"
-        children = candidates.select(&.starts_with?(prefix))
+        # Keep at most two examples and one overflow marker per kind.
+        # Direct children win even when deeper entries appeared first.
+        direct = [] of String
+        nested = [] of String
+        candidates.each do |name|
+          next unless name.starts_with?(prefix)
+          if name.byte_index('/', prefix.bytesize)
+            nested << name if nested.size < 3
+          else
+            direct << name
+            break if direct.size == 3
+          end
+        end
+        children = direct.empty? ? nested : direct
         unless children.empty?
-          # `*` stays one level deep; when only deeper tags exist
-          # (`work/team/api`), `work/*` would match nothing — offer `**`.
-          direct = children.reject(&.[prefix.size..].includes?('/'))
-          glob, children = direct.empty? ? {"#{input}/**", children} : {"#{input}/*", direct}
+          glob = direct.empty? ? "#{input}/**" : "#{input}/*"
           sample = children.first(2).join(", ")
           more = children.size > 2 ? ", ..." : ""
           return "did you mean '#{glob}'? (matches #{sample}#{more})"
