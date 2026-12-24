@@ -123,7 +123,7 @@ module Doma::CLI
       end
       hits = Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |entry|
         status = nil
-        matches = selectors.all? do |name|
+        selectors.all? do |name|
           member = if predicate = STATUS_SETS[name]?
                      status ||= Doma::GitStatus.probe(entry.path)
                      predicate.call(status)
@@ -132,9 +132,11 @@ module Doma::CLI
                    end
           member ? !excludes.includes?(name) : !includes.includes?(name)
         end
-        entry if matches
       end
-      hits.compact
+      # Parallel.map preserves input order. Keep only boolean decisions
+      # while workers run, then compact the caller-owned entries in place.
+      index = -1
+      entries.select! { hits[index += 1] }
     end
 
     # "'a' AND 'b', excluding 'c'" — for not-found and dry-run messages.
