@@ -385,12 +385,12 @@ module Doma::CLI
 
       # Keep the distinction between an empty selector and a secondary
       # --query that eliminated every candidate.
-      term = pick_query.try(&.unicode_normalize(:nfc).downcase)
+      term = pick_query.try { |query| Doma::TUI::Query::Substring.new(query) }
       candidates = matched = false
       db.each_directory(filter.includes.first?, sort: by, include_expired: include_expired) do |entry|
         next unless filter.matches?(entry)
         candidates = true
-        next if term && !Doma::TUI::Query.contains?(entry, term)
+        next if term && !term.matches?(entry)
         matched = true
         yield entry.path
       end

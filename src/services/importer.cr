@@ -46,7 +46,7 @@ module Doma
         # import failures instead of an "internal error".
         raise ImportError.new("cannot read import file (#{path}): #{ex.message}")
       end
-      raise ImportError.new("import file is empty: #{path}") if content.strip.empty?
+      raise ImportError.new("import file is empty: #{path}") if content.blank?
       snapshot = parse(content, path)
       apply(db, snapshot, mode, dry_run)
     end
@@ -95,8 +95,8 @@ module Doma
         return Exporter::Format::Json if ext == ".json"
         return Exporter::Format::Yaml if ext == ".yaml" || ext == ".yml"
       end
-      stripped = content.lstrip
-      stripped.starts_with?('{') || stripped.starts_with?('[') ? Exporter::Format::Json : Exporter::Format::Yaml
+      first = content.each_char.find { |char| !char.whitespace? }
+      first == '{' || first == '[' ? Exporter::Format::Json : Exporter::Format::Yaml
     end
 
     private def apply(db : Doma::Database, snapshot : Snapshot, mode : Mode, dry_run : Bool = false) : Result
@@ -110,7 +110,7 @@ module Doma
       updated = 0
       skipped = 0
       skipped_messages = [] of String
-      clonable = [] of {String, String}
+      clonable = {} of String => String
 
       # Single transaction for the whole import — clear + every add — so
       # `--replace` can't half-wipe the database when a later entry fails.
@@ -132,8 +132,7 @@ module Doma
           ttls = {} of String => Int64?
           entry.tags.each do |raw|
             ttl = entry.expirations.try(&.[raw]?)
-            parts = raw.split(',').map { |part| legacy_tag(part, entry.path, skipped_messages) }
-            Doma::Validator.tags!(parts).each do |tag|
+            each_tag(raw, entry.path, skipped_messages) do |tag|
               ttls[tag] = ttls.has_key?(tag) ? longer_ttl(ttls[tag], ttl) : ttl
             end
           end
@@ -143,8 +142,8 @@ module Doma
           directory_id, existed = db.register_directory_tx(cnn, abs, now)
           db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge) { |tag| ttls[tag] }
           existed ? (updated += 1) : (added += 1)
-          if (remote = entry.remote.presence) && absent?(abs)
-            clonable << {abs, remote}
+          if (remote = entry.remote.presence) && !clonable.has_key?(abs) && absent?(abs)
+            clonable[abs] = remote
           end
         rescue ex : Doma::ValidationError
           if mode == Mode::Replace
@@ -165,7 +164,19 @@ module Doma
       skipped_messages.each { |msg| Doma::Logger.warn msg }
 
       # The same path listed twice is still one clone.
-      Result.new(added + updated, skipped, mode == Mode::Replace, added, updated, clonable.uniq(&.[0]))
+      Result.new(added + updated, skipped, mode == Mode::Replace, added, updated, clonable.to_a)
+    end
+
+    # Exports normally contain one tag per value. Keep the legacy
+    # comma-separated case and its warning order for older snapshots.
+    private def each_tag(raw : String, path : String, messages : Array(String), &)
+      if raw.includes?(',')
+        parts = raw.split(',').map! { |part| legacy_tag(part, path, messages) }
+        Doma::Validator.tags!(parts).each { |tag| yield tag }
+      else
+        tag = legacy_tag(raw, path, messages)
+        yield Doma::Validator.tag!(tag) unless tag.empty?
+      end
     end
 
     # nil (permanent) beats any TTL; otherwise the later deadline wins.
@@ -177,9 +188,11 @@ module Doma
     # can still sit in an upgraded DB and its exports. Normalize them so
     # restoring that backup doesn't skip the whole directory.
     private def legacy_tag(raw : String, path : String, messages : Array(String)) : String
-      fixed = raw.strip.squeeze('/').rstrip('/')
-      return raw if fixed.empty? || fixed == raw.strip
-      messages << "import: renamed legacy tag '#{raw.strip}' to '#{fixed}' on #{path}"
+      stripped = raw.strip
+      return stripped unless stripped.ends_with?('/') || stripped.includes?("//")
+      fixed = stripped.squeeze('/').rstrip('/')
+      return stripped if fixed.empty?
+      messages << "import: renamed legacy tag '#{stripped}' to '#{fixed}' on #{path}"
       fixed
     end
   end

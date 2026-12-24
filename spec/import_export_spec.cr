@@ -589,3 +589,30 @@ describe Doma::Exporter do
     end
   end
 end
+
+describe "Streamed YAML snapshots" do
+  it "matches the snapshot serializer including quoted scalars and deadlines" do
+    with_temp_db do |db|
+      root = Doma::Config.home
+      db.add(File.join(root, "true"), ["no", "123", "null"], validate_path: false, expires_at: 4102444800_i64)
+      db.add(File.join(root, "한글\nname"), [] of String, validate_path: false)
+      [false, true].each do |portable|
+        output = IO::Memory.new
+        Doma::Exporter.write(db, Doma::Exporter::Format::Yaml, output, portable)
+        actual = Doma::Importer.parse(output.to_s)
+        expected = Doma::Exporter.build(db, portable)
+        expected.generated_at = actual.generated_at
+        output.to_s.should eq(expected.to_yaml)
+        actual.to_json.should eq(expected.to_json)
+      end
+    end
+  end
+
+  it "emits an empty sequence for an empty database" do
+    with_temp_db do |db|
+      output = IO::Memory.new
+      Doma::Exporter.write(db, Doma::Exporter::Format::Yaml, output)
+      Doma::Importer.parse(output.to_s).entries.should be_empty
+    end
+  end
+end

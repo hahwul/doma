@@ -31,6 +31,29 @@ module Doma
 
       record Scored, entry : Entry, score : Int32, positions : Array(Int32)
 
+      # Keep the original recency list when the search box is empty.
+      # Only visible rows need a Scored wrapper in that case.
+      struct Results
+        include Indexable(Scored)
+        @scores : Array(Scored)?
+
+        def initialize(@entries : Array(Entry), query : String)
+          @scores = Query.filter(@entries, Query.parse(query)) unless query.empty?
+        end
+
+        def size : Int32
+          @scores.try(&.size) || @entries.size
+        end
+
+        def unsafe_fetch(index : Int) : Scored
+          if scores = @scores
+            scores.unsafe_fetch(index)
+          else
+            Scored.new(@entries.unsafe_fetch(index), 0, [] of Int32)
+          end
+        end
+      end
+
       def parse(raw : String) : Parsed
         tag_includes = [] of String
         tag_excludes = [] of String
@@ -60,19 +83,32 @@ module Doma
       def filter(entries : Array(Entry), parsed : Parsed) : Array(Scored)
         patterns = parsed.terms.map { |term| Fuzzy::Pattern.new(term.text, basename_bonus: !term.path_only) }
         scored = [] of Scored
+        # A rejected path leaves no retained highlights. Transfer
+        # ownership of the buffer only when a match survives.
+        positions = [] of Int32
 
+        has_tags = !parsed.tag_includes.empty? || !parsed.tag_excludes.empty?
+        needs_sort = false
         entries.each do |entry|
-          next unless TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
+          next if has_tags && !TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
           next unless id_satisfy?(entry, parsed)
 
-          if result = score_entry(entry, patterns)
-            scored << result
+          if patterns.empty?
+            scored << Scored.new(entry, 0, [] of Int32)
+            next
+          end
+
+          if total = score_path(entry.path, patterns, positions)
+            needs_sort = true if !scored.empty? && total > scored.last.score
+            scored << Scored.new(entry, total, positions)
+            positions = [] of Int32
+          else
+            positions.clear unless positions.empty?
           end
         end
 
-        # With only gates every score is zero. Otherwise sort stably in
-        # place so equal scores keep their incoming recency order.
-        scored.sort! { |a, b| b.score <=> a.score } unless patterns.empty?
+        # Ties and already ranked rows keep the incoming recency order.
+        scored.sort! { |a, b| b.score <=> a.score } if needs_sort
         scored
       end
 
@@ -83,41 +119,49 @@ module Doma
         return entries if query.empty?
         # NFC both sides: macOS paths come back decomposed (NFD), typed
         # queries composed, and the two never compare equal otherwise.
-        q = query.unicode_normalize(:nfc).downcase
-        entries.select { |entry| contains?(entry, q) }
+        term = Substring.new(query)
+        entries.select { |entry| term.matches?(entry) }
       end
 
-      # A query can span the separator between displayed tags. Only
-      # build that display string when a space or '#' could matter.
-      def contains?(entry : Entry, normalized : String) : Bool
-        return true if entry.path.unicode_normalize(:nfc).downcase.includes?(normalized)
-        if normalized.includes?(' ') || normalized.includes?('#')
-          entry.tags.join(' ') { |t| "##{t}" }.unicode_normalize(:nfc).downcase.includes?(normalized)
-        else
-          entry.tags.any?(&.unicode_normalize(:nfc).downcase.includes?(normalized))
+      struct Substring
+        @term : String
+        @prefix : String?
+
+        def initialize(query : String)
+          @term = Entry.search_text(query)
+          @join = @term.includes?(' ')
+          @prefix = @term.byte_slice(1..) if !@join && @term.starts_with?('#')
+        end
+
+        def matches?(entry : Entry) : Bool
+          return true if Entry.search_text(entry.path).includes?(@term)
+          # Only a space can bridge two displayed tags. A leading
+          # hash matches the start of an individual tag label.
+          if @join
+            labels = entry.tags.join(' ') { |tag| "##{tag}" }
+            Entry.search_text(labels).includes?(@term)
+          elsif prefix = @prefix
+            entry.tags.any? do |tag|
+              text = Entry.search_text(tag)
+              text.starts_with?(prefix) || text.includes?(@term)
+            end
+          else
+            entry.tags.any? { |tag| Entry.search_text(tag).includes?(@term) }
+          end
         end
       end
 
-      private def score_entry(entry : Entry, patterns : Array(Fuzzy::Pattern)) : Scored?
-        return Scored.new(entry, 0, [] of Int32) if patterns.empty?
-
+      private def score_path(path : String, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)) : Int32?
         # Match the same NFC path the TUI draws, including on macOS.
-        path = entry.path.unicode_normalize(:nfc)
-        first = patterns.first.score(path)
-        return unless first
-
-        # One term already has sorted, distinct positions. Reuse its array
-        # and only merge highlights when there are additional terms.
-        total = first.score
-        positions = first.positions
-        (1...patterns.size).each do |i|
-          match = patterns[i].score(path)
-          return unless match
-          total += match.score
-          positions.concat(match.positions)
+        path = path.unicode_normalize(:nfc)
+        total = 0
+        patterns.each do |pattern|
+          score = pattern.append_score(path, positions)
+          return unless score
+          total += score
         end
         positions.uniq!.sort! if patterns.size > 1
-        Scored.new(entry, total, positions)
+        total
       end
 
       private def strip_prefix(token : String, prefix : String) : String?
@@ -125,7 +169,9 @@ module Doma
       end
 
       private def id_satisfy?(entry : Entry, parsed : Parsed) : Bool
-        parsed.id_prefixes.all? { |prefix| entry.short_id.downcase.starts_with?(prefix) }
+        return true if parsed.id_prefixes.empty?
+        id = Entry.search_text(entry.short_id)
+        parsed.id_prefixes.all? { |prefix| id.starts_with?(prefix) }
       end
     end
   end

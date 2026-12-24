@@ -87,10 +87,11 @@ module Doma
       # Finish the read before running any potentially slow git probes.
       if portable
         home = Doma::Validator.canonicalize("~")
+        home_prefix = "#{home}/"
         entries.each do |entry|
           path = entry.path
           entry.remote = Doma::GitDetector.origin_url(path)
-          entry.path = path == home ? "~" : path.starts_with?("#{home}/") ? "~#{path[home.size..]}" : path
+          entry.path = path == home ? "~" : path.starts_with?(home_prefix) ? "~#{path.byte_slice(home.bytesize..)}" : path
         end
       end
       Snapshot.new(entries)
@@ -116,8 +117,36 @@ module Doma
         end
         io << '\n'
       in Format::Yaml
-        build(db, portable).to_yaml(io)
+        write_yaml(db, io, portable)
       end
+    end
+
+    # Object#to_yaml builds a node tree for the entire document. Limit
+    # that tree to one entry, keeping the standard field and quoting rules.
+    private def write_yaml(db : Doma::Database, io : IO, portable : Bool)
+      snapshot = build(db, portable) if portable
+      YAML.build(io) do |yaml|
+        yaml.mapping do
+          yaml.scalar "version"
+          yaml.scalar Snapshot::SCHEMA_VERSION
+          yaml.scalar "generated_at"
+          yaml.scalar Time.utc.to_unix
+          yaml.scalar "entries"
+          yaml.sequence do
+            if snapshot
+              snapshot.entries.each { |entry| emit_entry(yaml, entry) }
+            else
+              each_entry(db) { |entry| emit_entry(yaml, entry) }
+            end
+          end
+        end
+      end
+    end
+
+    private def emit_entry(yaml : YAML::Builder, entry : Snapshot::Entry)
+      nodes = YAML::Nodes::Builder.new
+      entry.to_yaml(nodes)
+      nodes.document.nodes.first.to_yaml(yaml)
     end
   end
 end

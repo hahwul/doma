@@ -57,21 +57,32 @@ module Doma
         end
 
         def score(target : String) : Match?
-          return Match.new(0, [] of Int32) if @chars.empty?
-
           positions = [] of Int32
+          if total = append_score(target, positions)
+            Match.new(total, positions)
+          end
+        end
+
+        # Append this term's indices to the caller's scratch buffer.
+        # A miss may leave a partial match, discarded with the row.
+        def append_score(target : String, positions : Array(Int32)) : Int32?
+          return 0 if @chars.empty?
+          start = positions.size
+          matched = 0
+          wanted = @chars.first
+
           total = 0
           gap_total = 0
           previous = '\0'
 
           target.each_char_with_index do |char, index|
-            if char.downcase == @chars[positions.size]
+            if char.downcase == wanted
               total += MATCH
               total += BOUNDARY if index == 0 || BOUNDARY_BEFORE.includes?(previous)
               total += CAMEL if index > 0 && char.uppercase? && previous.lowercase?
 
-              if last = positions.last?
-                gap = index - last - 1
+              if matched > 0
+                gap = index - positions.last - 1
                 total += CONSECUTIVE if gap == 0
                 gap_total += gap
               else
@@ -79,16 +90,18 @@ module Doma
               end
 
               positions << index
-              break if positions.size == @chars.size
+              matched += 1
+              break if matched == @chars.size
+              wanted = @chars[matched]
             end
             previous = char
           end
-          return unless positions.size == @chars.size
+          return unless matched == @chars.size
 
           total -= Math.min(gap_total * GAP_PENALTY, GAP_CAP)
           # Greedy matches are strictly increasing, so only the first matters.
-          total += BASENAME if @basename_bonus && positions.first >= basename_start(target)
-          Match.new(total, positions)
+          total += BASENAME if @basename_bonus && positions[start] >= basename_start(target)
+          total
         end
 
         # Codepoint index of the first character of the basename — one past the

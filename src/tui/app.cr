@@ -47,7 +47,7 @@ module Doma
         # is entered would leave the terminal broken (run's ensure isn't
         # reached yet).
         @query = query
-        @scored = Query.filter(@entries, Query.parse(@query))
+        @scored = Query::Results.new(@entries, @query)
         @termisu = Termisu.new
         @cursor = 0
         @offset = 0
@@ -195,12 +195,12 @@ module Doma
       end
 
       private def refilter
-        @scored = Query.filter(@entries, Query.parse(@query))
+        @scored = Query::Results.new(@entries, @query)
         @cursor = 0
         @offset = 0
       rescue ex : Doma::ValidationError
         # e.g. an over-long `tag:` glob — report inline, keep the session.
-        @scored = [] of Query::Scored
+        @scored = Query::Results.new([] of Doma::Entry, "")
         set_status(ex.message || "invalid query", error: true)
       end
 
@@ -335,7 +335,7 @@ module Doma
         marker = selected ? '▌' : ' '
         @termisu.set_cell(0, y, marker, fg: Termisu::Color.cyan, attr: base)
 
-        hint = scored.entry.tags.empty? ? "" : Text.sanitize(scored.entry.tags.map { |t| "##{t}" }.join(" "))
+        hint = Text.sanitize(Text.tag_hint(scored.entry.tags, @width))
         hint_room = Text.tag_hint_width(hint, @width)
         label_limit = @width - (hint_room.zero? ? 1 : hint_room + 3)
 
@@ -350,6 +350,7 @@ module Doma
         # NFC, like Query.filter, so highlight positions line up.
         path = Text.sanitize(scored.entry.path.unicode_normalize(:nfc))
         positions = scored.positions
+        highlight = 0
         col = x
         index = 0
         path.each_char do |ch|
@@ -358,8 +359,8 @@ module Doma
             @termisu.set_cell(col, y, '…', fg: Termisu::Color.bright_black, attr: base) if col < limit
             break
           end
-          matched = positions.includes?(index)
-          if matched
+          if positions[highlight]? == index
+            highlight += 1
             fg = selected ? Termisu::Color.white : Termisu::Color.bright_yellow
             attr = base | Termisu::Attribute::Bold
           else

@@ -191,22 +191,20 @@ module Doma
     end
 
     private def resolve_nonexistent(path : String) : String
-      trailing = [] of String
-      current = path
-      while !File.exists?(current)
+      # The leaf was already checked. Keep its missing suffix in the
+      # expanded path instead of collecting and joining each component.
+      current = File.dirname(path)
+      until File.exists?(current)
         parent = File.dirname(current)
-        break if parent == current # reached the root, give up
-        trailing.unshift(File.basename(current))
+        return path if parent == current
         current = parent
       end
-      return path unless File.exists?(current)
 
-      real = begin
-        File.realpath(current)
-      rescue File::Error
-        current
-      end
-      trailing.empty? ? real : File.join([real] + trailing)
+      real = File.realpath(current)
+      return path if real == current
+      File.join(real, path.byte_slice(current.bytesize..))
+    rescue File::Error
+      path
     end
 
     private def strip_trailing_slash(path : String) : String

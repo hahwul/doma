@@ -54,6 +54,8 @@ def check(binary, home):
         "filtered": (["list", "-t", "work", "-x", "other", "-0"], b"\0", count),
         "text": (["list", "--check"], b"\n", count),
         "export": (["export", "--json"], b"{", count * 2 + 1),
+        # Only /bench/<id> contains slashes, two per YAML entry.
+        "yaml": (["export", "--yaml"], b"/", count * 2),
         "preview": (["run", "work", "--dry-run", "--json", "--", "true"], b"{", count),
         "glob": (["run", "w*", "--dry-run", "--json", "--", "true"], b"{", count),
         "retry": (["list", "-t", "@failed", "-t", "work", "-0"], b"\0", 2),
