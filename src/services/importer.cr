@@ -46,7 +46,7 @@ module Doma
         # import failures instead of an "internal error".
         raise ImportError.new("cannot read import file (#{path}): #{ex.message}")
       end
-      raise ImportError.new("import file is empty: #{path}") if content.strip.empty?
+      raise ImportError.new("import file is empty: #{path}") if content.blank?
       snapshot = parse(content, path)
       apply(db, snapshot, mode, dry_run)
     end
@@ -95,8 +95,8 @@ module Doma
         return Exporter::Format::Json if ext == ".json"
         return Exporter::Format::Yaml if ext == ".yaml" || ext == ".yml"
       end
-      stripped = content.lstrip
-      stripped.starts_with?('{') || stripped.starts_with?('[') ? Exporter::Format::Json : Exporter::Format::Yaml
+      first = content.each_char.find { |char| !char.whitespace? }
+      first == '{' || first == '[' ? Exporter::Format::Json : Exporter::Format::Yaml
     end
 
     private def apply(db : Doma::Database, snapshot : Snapshot, mode : Mode, dry_run : Bool = false) : Result
