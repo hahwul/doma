@@ -282,16 +282,18 @@ class Doma::Database
 
   # Full entries for callers that also need the active tags.
   def directories_by_short_id_prefix(prefix : String) : Array(Entry)
-    pattern = "#{prefix}%"
-    rows = @db.query_all(
-      <<-SQL, pattern, as: ENTRY_ROW
-        SELECT #{ENTRY_COLUMNS}, #{TAGS_GROUP_CONCAT_ACTIVE}
-        FROM directories d
-        WHERE d.short_id LIKE ? ESCAPE '\\'
-        ORDER BY d.short_id
-        SQL
-    )
-    rows.map { |row| build_entry(row) }
+    # Keep LIKE's wildcard and escape behavior for non-ID inputs.
+    hex = prefix.matches?(/\A[0-9a-fA-F]+\z/)
+    predicate = hex ? "GLOB ?" : "LIKE ? ESCAPE '\\'"
+    pattern = hex ? "#{prefix.downcase}*" : "#{prefix}%"
+    @db.query_all(<<-SQL, pattern) do |row|
+      SELECT #{ENTRY_COLUMNS}, #{TAGS_GROUP_CONCAT_ACTIVE}
+      FROM directories d
+      WHERE d.short_id #{predicate}
+      ORDER BY d.short_id
+      SQL
+      build_entry(row.read(*ENTRY_ROW))
+    end
   end
 
   # Count lapsed associations, optionally scoped to the given directories.
