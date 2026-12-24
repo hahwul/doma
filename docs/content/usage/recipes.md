@@ -17,6 +17,11 @@ To update only clean worktrees currently on `main`, preview the selection first.
 
 ```bash
 doma run work --branch main -x @dirty --dry-run -- git pull --ff-only
+```
+
+Check the paths before updating the repositories.
+
+```bash
 doma run work --branch main -x @dirty -- git pull --ff-only
 ```
 

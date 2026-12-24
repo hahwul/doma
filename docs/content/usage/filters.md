@@ -4,6 +4,8 @@ description = "Combine tags, exclusions and Git branches in list, status and run
 weight = 1
 +++
 
+> The v0.6.1 release predates these examples. [Check your installation](../../start/installation/#verify-the-install) or [build from source](../../start/installation/#from-source) if a command or flag is missing.
+
 Suppose you want to test work projects tagged `rust` or `web`, skip archived projects, and stay on `main`. Start with the paths.
 
 ```bash
@@ -56,14 +58,16 @@ Each invocation evaluates the filters again. See [branch checks during a run](..
 
 ## Keep the failures
 
-If tests fail, save the paths in `@failed` before the next run replaces them. Choose an unused tag name. The following commands save the selection for a day and export it only if the save succeeds.
+If the run reports failures, check `doma list -t @failed --paths`. A preview or a run with no targets leaves the previous list intact. Choose an unused tag name and save the selection before starting another run. The export below runs only if `pin` succeeds.
 
 ```bash
 doma pin retry/tests -t @failed --ttl 1d &&
   doma export -t retry/tests -o failures.json
 ```
 
-The file contains every active tag and expiration on each selected directory. The temporary tag records which directories matched. To retry on the original branch, pass the branch filter again.
+If `pin` reports a name conflict, use a fresh tag name in `pin`, `export` and the retry below. The existing tag may refer to different projects.
+
+The file contains every active tag and expiration on each selected directory. After a successful save, pass the branch filter again to retry on the original branch.
 
 ```bash
 doma run retry/tests --branch main -- make test

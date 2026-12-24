@@ -43,15 +43,17 @@ sudo snap connect doma:removable-media
 
 ## From source
 
-Requires [Crystal](https://crystal-lang.org/) 1.19 or newer and the SQLite headers.
+The project declares [Crystal](https://crystal-lang.org/) 1.20 or newer in `shard.yml`. Install Shards and the SQLite development headers as well.
 
 ```bash
 git clone https://github.com/hahwul/doma.git
 cd doma
-shards install
+shards install --frozen
 shards build --release --no-debug --production
-# output: ./bin/doma
+./bin/doma run --help
 ```
+
+Run `./bin/doma` from the checkout to use this build. Running `doma` alone can still select an older installation.
 
 ## Prebuilt binaries
 
@@ -89,6 +91,8 @@ The volume mount stores the database on the host so it persists across container
 doma version
 doma doctor
 ```
+
+To check support for [directory filters](../../usage/filters/), look for `--any-tag` and `--branch` in `doma run --help`, `-t` and `-x` in `doma export --help`, and try `doma pin --help`. The v0.6.1 release predates these features. A build from `main` can report the same version until the next version bump.
 
 `doma doctor` shows the paths doma uses, the configuration status, and the database size and record counts.
 
