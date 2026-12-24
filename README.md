@@ -42,7 +42,7 @@ It is not a frecency jumper: doma never adds a directory on its own, and a direc
 - Auto-tag from basename, Git remote, and project type (`--auto-tag`, `--git-tag`, `--project-tag`: `shard.yml` → `crystal`, `Cargo.toml` → `rust`, …)
 - Bulk onboarding: `doma add -r ~/Projects --project-tag` registers every git repo under a tree
 - Dynamic sets next to tags, computed when you ask: `@failed` (what the last `run` failed on), `@dirty` (uncommitted changes), `@ahead` / `@behind` (vs upstream), `@unreleased` (commits since the latest tag) — `doma run @failed -- make test` retries only the failures, `doma status @unreleased` lists what's waiting on a release
-- One selector for every set command: repeat `-t` to AND, use `--any-tag rust,web` to match either literal tag, and `-x` to exclude (`run crystal -x archived -- …`, `status -t work -t api`, `list -x 'tmp*'`)
+- In `list`, `run`, and `status`, repeat `-t` to require all tags, use `--any-tag rust,web` to match either literal tag, and use `-x` to exclude (`run crystal -x archived -- …`, `status -t work -t api`, `list -x 'tmp*'`)
 - Filter by the current Git branch with `--branch NAME` in `list`, `status`, and `run` (e.g. `doma run work --branch main -x @dirty -- git pull --ff-only`)
 - Glob filter on tags (`list -t 'work/*'`, `run 'work/*' -- cmd`) — shell-style: `*` matches within one segment, `**` crosses `/`, `?` is a single non-`/` character
 - Hierarchical tag display (`tags --tree`)

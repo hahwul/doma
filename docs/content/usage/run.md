@@ -10,6 +10,17 @@ doma run <tag> -- <command> [args...]
 
 Use `--` to separate doma's options from the command and its arguments.
 
+## Limit a run to a Git branch
+
+```bash
+doma run work --branch main -- make test
+doma run @failed --branch main -- make test
+```
+
+`--branch` matches an exact local branch name. doma checks each worktree when selecting targets and again just before starting its command. If the second check fails, doma skips the command, reports exit code 126 for that directory, and keeps the path in `@failed`. Repeat `--branch` on retries because `@failed` stores paths only.
+
+The check does not lock the worktree. Avoid switching branches during a run.
+
 ## Sequential (default)
 
 ```bash

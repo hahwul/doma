@@ -73,6 +73,17 @@ private def column_names(db : Doma::Database, table : String) : Array(String)
 end
 
 describe Doma::Migrations do
+  it "previews legacy selections without migrating the original file" do
+    with_temp_path do |path|
+      seed_v1_db(path)
+      original = File.read(path)
+      Doma::Database.open(path, preview: true) do |preview|
+        preview.directories("legacy").map(&.path).should eq(["/legacy/path"])
+      end
+      File.read(path).should eq(original)
+    end
+  end
+
   describe "from a brand-new database (v0)" do
     it "applies every step and lands at CURRENT_VERSION" do
       with_temp_path do |path|

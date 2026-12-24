@@ -291,3 +291,76 @@ describe "current branch selection" do
     end
   end
 end
+
+describe "selector safeguards" do
+  it "never consumes a preview option or an invalid glob as an exclusion" do
+    pending! "binary not built" unless File.exists?(FIX_RS_BIN)
+    with_rs_home do |home|
+      rs(["add", home, "-t", "work"], home)[:status].success?.should be_true
+      marker = File.join(home, "ran")
+      ["--dry-run", "-n", "--help", "--branch=main", "work[0-9]*", "bad tag"].each do |bad|
+        args = ["-x", bad, "--json"]
+        result = rs(%w[run --any-tag work] + args + ["--", "touch", marker], home)
+        File.exists?(marker).should be_false
+        result[:status].exit_code.should eq(2)
+        rs(%w[pin review -t work] + args, home)[:status].exit_code.should eq(2)
+        rs(%w[list -t review --json], home)[:out].strip.should eq("[]")
+        rs(%w[list -t work] + args, home)[:status].exit_code.should eq(2)
+        rs(%w[status work] + args, home)[:status].exit_code.should eq(2)
+      end
+      rs(%w[run work --branch --dry-run -- true], home)[:status].exit_code.should eq(2)
+      rs(%w[run work --json -- echo -x --dry-run], home)[:out].should contain("-x --dry-run")
+    end
+  end
+
+  it "keeps a queued command from running on a different branch" do
+    pending! "binary not built" unless File.exists?(FIX_RS_BIN)
+    with_rs_home do |home|
+      a = rs_repo(File.join(home, "a"))
+      b = rs_repo(File.join(home, "b"))
+      [a, b].each { |dir| rs_git(dir, "branch", "-M", "main") }
+      rs(["add", a, b, "-t", "work"], home)[:status].success?.should be_true
+      scope = %w[run work --branch main]
+      rs(scope + %w[--dry-run -- true], home)[:err].should contain("branch 'main'")
+      cmd = %q(if [ "$DOMA_NAME" = a ]; then git -C ../b checkout -q -B other; else touch ran; fi)
+      [([] of String), %w[--parallel --jobs 1]].each do |flags|
+        result = rs(scope + flags + ["--json", "--", "sh", "-c", cmd], home)
+        File.exists?(File.join(b, "ran")).should be_false
+        result[:status].exit_code.should eq(1)
+        rows = JSON.parse(result[:out]).as_a
+        rows.map(&.["exit_code"].as_i).should eq([0, 126])
+        rows.last["stderr"].as_s.should contain("branch")
+        rs(%w[list -t @failed --paths], home)[:out].lines.should eq([b])
+        rs_git(b, "checkout", "-q", "main")
+      end
+    end
+  end
+
+  it "distinguishes a branch named (detached) from a detached HEAD" do
+    pending! "binary not built" unless File.exists?(FIX_RS_BIN)
+    with_rs_home do |home|
+      named = rs_repo(File.join(home, "named"))
+      detached = rs_repo(File.join(home, "detached"))
+      rs_git(named, "branch", "-M", "(detached)")
+      rs_git(detached, "checkout", "-q", "--detach")
+      rs(["add", named, detached, "-t", "work"], home)[:status].success?.should be_true
+      [%w[list -t work], %w[status work], %w[run work]].each do |cmd|
+        args = cmd + ["--branch", "(detached)", "--json"]
+        args.concat(%w[-- true]) if cmd.first == "run"
+        rows = JSON.parse(rs(args, home)[:out]).as_a
+        rows.map(&.["path"].as_s).should eq([named])
+      end
+    end
+  end
+
+  it "leaves a pre-created empty database untouched during run and pin previews" do
+    pending! "binary not built" unless File.exists?(FIX_RS_BIN)
+    with_rs_home do |home|
+      db = File.join(home, "doma.db")
+      File.write(db, "")
+      rs(%w[pin temp -t work --dry-run], home)[:status].exit_code.should eq(3)
+      rs(%w[run --any-tag work --dry-run -- true], home)[:status].exit_code.should eq(3)
+      File.size(db).should eq(0)
+    end
+  end
+end

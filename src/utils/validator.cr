@@ -39,13 +39,16 @@ module Doma
     # The value may be comma-separated (`-t a,b`), so split, trim, and drop
     # empties — raising a clear error when nothing usable remains (`-t ''`,
     # `-t ','`, `-t '  '`) instead of letting it slip through as a silent
-    # no-op tag write that prints a misleading "added (no tags)". Shared by
-    # the option blocks of `add`/`rm`/`mark`/`list`; `run`/`status`
-    # deliberately take a single, non-split tag and don't use it.
+    # no-op tag write that prints a misleading "added (no tags)".
     def split_tag_flag!(raw : String, flag : String = "-t") : Array(String)
       parts = raw.split(',').map(&.strip).reject(&.empty?)
       if parts.empty?
         raise ValidationError.new("tag is empty (#{flag} got an empty value)")
+      end
+      # OptionParser accepts the next switch as a value. In particular,
+      # swallowing --dry-run after -x would turn a preview into a write.
+      if unexpected = parts.find(&.starts_with?('-'))
+        raise ValidationError.new("#{flag} requires a tag, got '#{unexpected}'")
       end
       parts
     end

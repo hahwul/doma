@@ -995,6 +995,20 @@ describe "doma export tag filters" do
     end
   end
 
+  it "ignores expired matches for a literal filter and keeps unrelated active tags" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_temp_db do |db|
+      db.add("/snapshot/current", %w[rare other], validate_path: false)
+      db.add("/snapshot/expired", ["other"], validate_path: false)
+      db.add("/snapshot/expired", ["rare"], validate_path: false, expires_at: 1_i64)
+      result = run(%w[export -t rare])
+      result[:status].success?.should be_true
+      entries = Doma::Importer.parse(result[:out]).entries
+      entries.map(&.path).should eq(["/snapshot/current"])
+      entries.first.tags.should eq(%w[other rare])
+    end
+  end
+
   it "allows exclusion alone and keeps untagged directories" do
     pending! "binary not built" unless File.exists?(DOMA_BIN)
     with_temp_db do |db|
@@ -1022,6 +1036,23 @@ describe "doma export tag filters" do
         run(args + ["-o", target], env)[:status].exit_code.should eq(3)
         File.read(target).should eq("keep")
       end
+    end
+  end
+
+  it "never consumes a filter as a missing output path" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      seed_home(home)
+      env = {"DOMA_HOME" => home}
+      [%w[-o --exclude=shared], %w[--output --tag=home], %w[-o -xshared]].each do |args|
+        path = File.join(home, args.last)
+        File.write(path, "keep")
+        status = Process.run(DOMA_BIN, ["export"] + args, env: env, chdir: home)
+        status.exit_code.should eq(2)
+        File.read(path).should eq("keep")
+      end
+      Process.run(DOMA_BIN, %w[export --output=--backup -t home], env: env, chdir: home).success?.should be_true
+      File.exists?(File.join(home, "--backup")).should be_true
     end
   end
 

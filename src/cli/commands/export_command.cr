@@ -42,6 +42,15 @@ module Doma::CLI
           end
         end
       end
+      # OptionParser would use the next filter as the filename, e.g.
+      # `-o --exclude=private` would write every directory to disk.
+      args.each_cons_pair do |flag, value|
+        next unless flag == "-o" || flag == "--output"
+        if value.starts_with?('-') && value != "-"
+          raise Doma::ValidationError.new("#{flag} requires a file, got '#{value}'",
+            hint: "use --output=FILE for a filename starting with '-'")
+        end
+      end
       parser.parse(args)
 
       # --json and --yaml are two output formats; with both set the later
@@ -59,15 +68,7 @@ module Doma::CLI
           if pattern.starts_with?('@')
             raise Doma::ValidationError.new("export accepts tags and globs only, got '#{pattern}'")
           end
-          if Doma::TagGlob.pattern?(pattern)
-            # An impossible exclusion could silently export private paths.
-            if !pattern.matches?(/\A[A-Za-z0-9*?][A-Za-z0-9_.+*?:\/-]*\z/) || pattern.ends_with?('/') || pattern.includes?("//")
-              raise Doma::ValidationError.new("invalid export tag glob '#{pattern}' (use *, ** or ?)")
-            end
-            Doma::TagGlob.validate!(pattern)
-          else
-            Doma::Validator.tag!(pattern)
-          end
+          Doma::TagGlob.validate_selector!(pattern)
         end
         filter = Doma::Exporter::Filter.new(tags, excludes)
       end

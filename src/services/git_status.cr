@@ -2,7 +2,8 @@ require "../utils/errors"
 
 module Doma
   # Probes a directory's git working-tree state by spawning
-  # `git status --porcelain=v2 --branch` once per directory.
+  # `git status --porcelain=v2 --branch` once per directory. A detached
+  # marker needs a symbolic-ref check because it is also a valid name.
   #
   # Unlike GitDetector — which parses `.git/config` by hand and never
   # spawns a subprocess, because auto-tagging runs on every `add` and a
@@ -63,7 +64,19 @@ module Doma
       # The dirty count is per file and must hold even if the user's git
       # config hides untracked files or collapses them into directories.
       args = ["status", "--porcelain=v2", "--branch", "--show-stash", "--untracked-files=all"]
-      read_git(path, args) { |io| parse(io) } || NON_GIT
+      status = read_git(path, args) { |io| parse(io) } || NON_GIT
+      # Porcelain uses the same text for detached HEAD and a real
+      # branch named "(detached)". Only that case needs a second look.
+      if status.detached && on_branch?(path, "(detached)")
+        return status.copy_with(branch: "(detached)", detached: false)
+      end
+      status
+    end
+
+    # Compare the full ref so a same-named tag cannot affect the answer.
+    def on_branch?(path : String, name : String) : Bool
+      ref = read_git(path, ["symbolic-ref", "--quiet", "HEAD"]) { |io| io.gets_to_end.chomp }
+      ref == "refs/heads/#{name}"
     end
 
     # stdout of `git -C path <args>`, or nil when git exits non-zero or
@@ -97,8 +110,7 @@ module Doma
     end
 
     # Epoch seconds of HEAD's commit; nil without one (unborn branch,
-    # non-repo). A second git call, so only `status` asks — the `@sets`
-    # probe stays at one spawn per directory.
+    # non-repo). Only `status` requests this extra Git call.
     def last_commit_at(path : String) : Int64?
       read_git(path, ["log", "-1", "--no-show-signature", "--format=%ct"]) { |io| io.gets_to_end.strip.to_i64? }
     end
