@@ -72,12 +72,18 @@ class Doma::Database
       end
       next if removed.empty?
 
-      cnn.exec(
-        "DELETE FROM directory_tags WHERE expires_at IS NOT NULL AND expires_at <= ?", now
-      )
-      cleanup_orphans_tx(cnn)
+      delete_expired_tx(cnn, now)
     end
     removed
+  end
+
+  def prune_expired_silently! : Nil
+    transaction { |cnn| delete_expired_tx(cnn, Time.utc.to_unix) }
+  end
+
+  private def delete_expired_tx(cnn : DB::Connection, now : Int64)
+    result = cnn.exec("DELETE FROM directory_tags WHERE expires_at IS NOT NULL AND expires_at <= ?", now)
+    cleanup_orphans_tx(cnn) if result.rows_affected > 0
   end
 
   # Revalidate the identity under BEGIN IMMEDIATE. A concurrent move keeps

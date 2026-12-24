@@ -96,6 +96,7 @@ module Doma::CLI
 
     private def run_expired
       Doma::Database.open do |db|
+        return db.prune_expired_silently! if Doma::Logger.quiet?
         removed = db.prune_expired!
         if removed.empty?
           Doma::Logger.info "no expired tags to prune"
