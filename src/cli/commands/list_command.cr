@@ -293,16 +293,17 @@ module Doma::CLI
     private def emit_paths(entries : Array(Doma::Entry), group_by_tag : Bool, null_sep : Bool)
       sep = null_sep ? '\0' : '\n'
       if group_by_tag
-        # Walk groups in display order so paths come out tag-sorted,
-        # but dedup so an entry with N tags doesn't break xargs by
-        # showing up N times.
-        seen = Set(String).new
-        group_entries_by_tag(entries).each do |(_, group)|
-          group.each do |e|
-            next unless seen.add?(e.path)
-            STDOUT.print(e.path); STDOUT.print(sep)
-          end
+        # A path is emitted at its first tag in lexical order. Listing
+        # rows already have sorted tags and arrive in path order.
+        buckets = {} of String => Array(String)
+        entries.each do |entry|
+          (buckets[entry.tags.first? || ""] ||= [] of String) << entry.path
         end
+        untagged = buckets.delete("")
+        buckets.keys.sort!.each do |tag|
+          buckets[tag].each { |path| STDOUT << path << sep }
+        end
+        untagged.try &.each { |path| STDOUT << path << sep }
       else
         entries.each { |e| STDOUT.print(e.path); STDOUT.print(sep) }
       end
