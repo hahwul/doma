@@ -84,3 +84,27 @@ describe Doma::TUI::Text do
     Doma::TUI::Text.tail_fit("ab한글", 3).should eq("글")
   end
 end
+
+describe Doma::TUI::Text do
+  it "keeps the visible tag prefix without rendering the whole list" do
+    tags = Array.new(1000, &.to_s)
+    hint = Doma::TUI::Text.tag_hint(tags, 24)
+    hint.should start_with("#0 #1 #2")
+    hint.bytesize.should be < 20
+    Doma::TUI::Text.tag_hint_width(hint, 24).should eq(8)
+  end
+
+  it "keeps combining marks and handles a suffix with no available cells" do
+    Doma::TUI::Text.tail_fit("한e\u0301", 1).should eq("e\u0301")
+    Doma::TUI::Text.tail_fit("한", 0).should eq("")
+    Doma::TUI::Text.tail_fit("", 4).should eq("")
+  end
+end
+
+describe Doma::TUI::Query do
+  it "distinguishes tag prefixes, path hashes and untagged rows" do
+    rows = [entry("/one", ["DevOps"]), entry("/#dev"), entry("/three", ["nodev"]), entry("/four")]
+    Doma::TUI::Query.contains(rows, "#DEV").should eq(rows.first(2))
+    Doma::TUI::Query.contains(rows, "#").should eq(rows.first(3))
+  end
+end

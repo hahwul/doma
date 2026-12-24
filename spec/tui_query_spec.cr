@@ -114,3 +114,26 @@ describe Doma::TUI::Query do
     end
   end
 end
+
+describe Doma::TUI::Query::Results do
+  it "keeps recency on clear and distinguishes an empty match set" do
+    rows = [entry("/z"), entry("/b")]
+    all = Doma::TUI::Query::Results.new(rows, "")
+    all.map(&.entry.path).should eq(["/z", "/b"])
+    all[2]?.should be_nil
+    Doma::TUI::Query::Results.new(rows, "missing").should be_empty
+  end
+
+  it "drops partial hits between rows without sharing completed highlights" do
+    rows = [entry("/x/ac"), entry("/x/abc"), entry("/x/ab"), entry("/x/abxc")]
+    result = Doma::TUI::Query::Results.new(rows, "ab path:bc")
+    result.map(&.entry.path).should eq(["/x/abc", "/x/abxc"])
+    result.map(&.positions).should eq([[3, 4, 5], [3, 4, 6]])
+  end
+
+  it "checks all short ID prefixes regardless of case" do
+    rows = [entry("/one", short_id: "AbC1234"), entry("/two", short_id: "aba1234")]
+    result = Doma::TUI::Query::Results.new(rows, "id:a id:ABC")
+    result.map(&.entry.path).should eq(["/one"])
+  end
+end

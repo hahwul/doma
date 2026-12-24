@@ -39,3 +39,24 @@ describe Doma::Importer do
     end
   end
 end
+
+describe Doma::Importer do
+  it "preserves mixed tag deadlines and the first remote for a repeated destination" do
+    with_temp_db do |db|
+      root = Doma::Config.home
+      path = File.join(root, "absent", "한글")
+      input = File.join(root, "snapshot")
+      tags = ["  ", "fast", "slow, fast", "team//cli/"]
+      deadlines = {"fast" => 4102444800_i64, "slow, fast" => 4102444801_i64}
+      File.write(input, " \n" + {version: 2, entries: [
+        {path: path, tags: tags, expirations: deadlines, remote: "/first"},
+        {path: path, remote: "/second"},
+      ]}.to_json)
+      result = Doma::Importer.from_file(db, input)
+      result.clonable.should eq([{Doma::Validator.canonicalize(path), "/first"}])
+      entry = db.directories.first
+      entry.tags.should eq(["fast", "slow", "team/cli"])
+      db.find_entry(entry.path).try(&.expirations).should eq({"fast" => 4102444801_i64, "slow" => 4102444801_i64})
+    end
+  end
+end
