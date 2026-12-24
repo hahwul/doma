@@ -57,6 +57,25 @@ module Doma::CLI
         {includes, excludes}.all? { |tags| tags.none? { |t| t.starts_with?('@') || Doma::TagGlob.pattern?(t) } }
     end
 
+    # File membership is cheap enough to check while reading each row.
+    # Keep a single snapshot even when the last run is being rewritten.
+    struct FailedFilter
+      getter paths : Set(String)?
+      getter? required : Bool
+
+      def initialize(includes : Array(String), excludes : Array(String))
+        @required = includes.includes?("@failed")
+        @excluded = excludes.includes?("@failed")
+        @paths = Doma::LastRun.failed.to_set if @required || @excluded
+      end
+
+      def matches?(path : String) : Bool
+        paths = @paths
+        return true unless paths
+        paths.includes?(path) ? !@excluded : !@required
+      end
+    end
+
     # Entries carrying a match for every include and none for any exclude.
     # The first tag include (if any) narrows the SQL read; TagGlob then
     # applies the strict shell-glob rules to every pattern, and `@sets`
@@ -65,11 +84,13 @@ module Doma::CLI
                     sort : Doma::Database::SortBy, jobs : Int32? = nil) : Array(Doma::Entry)
       includes, set_in = split_sets(includes)
       excludes, set_ex = split_sets(excludes)
+      failed = FailedFilter.new(set_in, set_ex)
       entries = [] of Doma::Entry
       db.each_directory(includes.first?, sort: sort) do |entry|
+        next unless failed.matches?(entry.path)
         entries << entry if Doma::TagGlob.satisfy?(entry.tags, includes, excludes)
       end
-      apply_sets(entries, set_in, set_ex, jobs)
+      apply_git_sets(entries, set_in, set_ex, jobs)
     end
 
     # Splits `@set` names out of a selector list → {tags, sets}. Unknown
@@ -84,18 +105,11 @@ module Doma::CLI
       {tags, sets}
     end
 
-    # Apply file membership first. A worker owns one path and reuses its
+    # A worker owns one path and reuses its
     # status for both include and exclude predicates, in selector order.
-    def self.apply_sets(entries : Array(Doma::Entry), includes : Array(String), excludes : Array(String),
+    def self.apply_git_sets(entries : Array(Doma::Entry), includes : Array(String), excludes : Array(String),
                         jobs : Int32? = nil) : Array(Doma::Entry)
       return entries if includes.empty? && excludes.empty?
-      if includes.includes?("@failed") || excludes.includes?("@failed")
-        failed = Doma::LastRun.failed.to_set
-        entries = entries.select do |e|
-          failed.includes?(e.path) ? !excludes.includes?("@failed") : !includes.includes?("@failed")
-        end
-      end
-
       selectors = (includes + excludes).uniq.reject("@failed")
       return entries if selectors.empty?
       unless Doma::GitStatus.available?

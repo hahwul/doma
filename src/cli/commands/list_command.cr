@@ -146,6 +146,7 @@ module Doma::CLI
         # Validate every glob before writing a streaming JSON prefix.
         (tag_in + tag_ex).each { |pattern| Doma::TagGlob.validate!(pattern) }
         filter = Filter.new(tag_in, tag_ex, query.try(&.unicode_normalize(:nfc).downcase))
+        failed = SweepArgs::FailedFilter.new(set_in, set_ex)
         dynamic = !set_in.empty? || !set_ex.empty?
         stream = !group_by_tag && !dynamic && !pick_mode
         sep = null_sep ? '\0' : '\n'
@@ -210,6 +211,7 @@ module Doma::CLI
         count_missing = !check_existence && !Doma::Logger.quiet?
         color = stream && !paths_only && Doma::Logger.color_enabled?
         db.each_listing(tag_in.first?, by) do |row|
+          next unless failed.matches?(row.path)
           entry = include_expired ? row : row.active_at(now)
           if count_hidden && (expired = row.tags.size - entry.tags.size) > 0
             if dynamic
@@ -243,7 +245,7 @@ module Doma::CLI
           return
         end
 
-        entries = SweepArgs.apply_sets(entries, set_in, set_ex)
+        entries = SweepArgs.apply_git_sets(entries, set_in, set_ex)
         hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
 
         if pick_mode
