@@ -50,6 +50,22 @@ describe Doma::Parallel do
       Doma::Parallel.map([1, 2, 3], -5) { |i| i }.should eq([1, 2, 3])
     end
 
+    it "drains the pool and reports the earliest index even if it fails last" do
+      seen = [] of Int32
+      expect_raises(Exception, "first") do
+        Doma::Parallel.map((0...1000).to_a, 3) do |i|
+          seen << i
+          if i.zero?
+            Fiber.yield
+            raise "first"
+          end
+          raise "later" if i.odd?
+          i
+        end
+      end
+      seen.sort.should eq((0...1000).to_a)
+    end
+
     it "re-raises the lowest-index error and does not hang" do
       ex = expect_raises(Exception, "boom-2") do
         Doma::Parallel.map([0, 1, 2, 3, 4], 4) do |i|

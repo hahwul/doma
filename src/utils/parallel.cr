@@ -14,7 +14,7 @@ module Doma
   # pay channel + fiber overhead for zero overlap. Reach for this only
   # when each unit of work waits on async I/O (a subprocess or a socket).
   #
-  # Both entry points pull work items through a closed channel, so at
+  # Workers claim indices from a shared counter, so at
   # most `jobs` fibers run at once — a 500-repo sweep never forks 500
   # children simultaneously and saturates the box. `jobs` is clamped to
   # `1..items.size`, so a 0-core helper return or an oversized `--jobs`
@@ -47,35 +47,40 @@ module Doma
       return [] of U if size == 0
 
       cap = jobs.clamp(1, size)
-      # Result and error land at the item's original index, so input
-      # order survives out-of-order completion.
       slots = Array(U?).new(size, nil)
-      errors = Array(Exception?).new(size, nil)
-
-      pending = Channel(Int32).new(size)
-      done = Channel(Nil).new(size)
-      size.times { |i| pending.send(i) }
-      pending.close
-
+      cursor = Atomic(Int64).new(0_i64)
+      # Each worker claims increasing indices, so only its first error
+      # can win. Send one completion per worker, even on failure.
+      done = Channel(Tuple(Int64, Exception)?).new(cap)
       cap.times do
         spawn do
-          loop do
-            i = pending.receive?
-            break if i.nil?
-            begin
-              slots[i] = block.call(items[i])
-            rescue ex
-              errors[i] = ex
-            ensure
-              done.send(nil)
+          failure = nil
+          begin
+            loop do
+              i = cursor.add(1_i64)
+              break if i >= size
+              begin
+                slots[i] = block.call(items[i])
+              rescue ex
+                failure ||= {i, ex}
+              end
             end
+          ensure
+            done.send(failure)
           end
         end
       end
 
-      size.times { done.receive }
-
-      errors.each { |e| raise e if e }
+      earliest = nil
+      cap.times do
+        if error = done.receive
+          prior = earliest
+          earliest = error if !prior || error[0] < prior[0]
+        end
+      end
+      if failed = earliest
+        raise failed[1]
+      end
 
       # Every slot was written before its `done` signal, so the cast is
       # total; it only re-narrows `U?` back to `U` (and stays correct even
@@ -100,19 +105,18 @@ module Doma
       return if size == 0
 
       cap = jobs.clamp(1, size)
-      pending = Channel(Int32).new(size)
+      cursor = Atomic(Int64).new(0_i64)
       # Carries {index, result, error}; exactly one of result/error is
       # set. Index lets the consumer recover the originating item even
       # when items aren't unique.
       results = Channel({Int32, U?, Exception?}).new(size)
-      size.times { |i| pending.send(i) }
-      pending.close
 
       cap.times do
         spawn do
           loop do
-            i = pending.receive?
-            break if i.nil?
+            index = cursor.add(1_i64)
+            break if index >= size
+            i = index.to_i
             begin
               results.send({i, work.call(items[i]), nil})
             rescue ex
