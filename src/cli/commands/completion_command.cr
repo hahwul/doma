@@ -151,7 +151,7 @@ module Doma::CLI
 
     # Flags whose value is free-form (a number, duration or query): offer
     # nothing rather than the flag pool.
-    private FREE_VALUE_FLAGS = %w[--jobs --top --recent --used --older --query]
+    private FREE_VALUE_FLAGS = %w[--branch --jobs --top --recent --used --older --query]
 
     # `names` plus their aliases, in shell-case order.
     private def with_aliases(names : Array(String)) : Array(String)
@@ -601,7 +601,8 @@ module Doma::CLI
       COMMAND_SPEC.each do |spec|
         spec.flags.each do |f|
           next unless f.starts_with?("--") && f != "--help"
-          lines << "complete -c doma -n '__fish_seen_subcommand_from #{with_aliases([spec.name]).join(' ')}' -l #{f.lstrip('-')}"
+          suffix = f == "--branch" ? " -x" : ""
+          lines << "complete -c doma -n '__fish_seen_subcommand_from #{with_aliases([spec.name]).join(' ')}' -l #{f.lstrip('-')}#{suffix}"
         end
       end
 

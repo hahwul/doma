@@ -233,6 +233,17 @@ describe "Git selector probes" do
 end
 
 describe "current branch selection" do
+  it "rejects repository overrides that redirect branch probes" do
+    pending! "binary not built" unless File.exists?(FIX_RS_BIN)
+    with_rs_home do |home|
+      %w[GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR].each do |key|
+        env = rs_env(home).merge({key => home})
+        result = Process.run(FIX_RS_BIN, %w[run work --branch main -- true], env: env)
+        result.exit_code.should eq(2)
+      end
+    end
+  end
+
   it "uses the same exact branch across paths, picks, status, previews and execution" do
     pending! "binary not built" unless File.exists?(FIX_RS_BIN)
     with_rs_home do |home|

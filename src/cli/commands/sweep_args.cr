@@ -21,6 +21,13 @@ module Doma::CLI
     def self.branch!(name : String, previous : String?) : String
       raise Doma::ValidationError.new("--branch may only be given once") if previous
       raise Doma::ValidationError.new("--branch requires a branch name") if name.blank?
+      # A repository override can make every git -C probe report the
+      # same branch, including for paths outside any worktree.
+      %w[GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR].each do |key|
+        if ENV.has_key?(key)
+          raise Doma::ValidationError.new("unset #{key} before using --branch to probe each worktree")
+        end
+      end
       name
     end
 
