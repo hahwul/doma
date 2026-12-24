@@ -8,6 +8,7 @@ weight = 1
 |---|---|
 | `add [<path>]` | Register a path (defaults to `.`) with one or more tags. |
 | `mark [-p <path>] <tag> ...` | Tag a directory with temporary (7-day) tags. Defaults to cwd. |
+| `pin <new-tag> -t TAG` | Save matching directories under a new temporary tag. |
 | `rm <path>` | Remove tag(s) from a path, or drop the path entirely. |
 | `prune --gone\|--expired` | Bulk-delete entries whose path is missing, or tag rows past their TTL. |
 | `move <old> <new>` | Move a registered path; tags carry over. |
@@ -64,6 +65,18 @@ doma mark [-p PATH] (<tag> [<tag> ...] | -t TAG [-t TAG ...])
 ```
 
 Equivalent to `doma add <path> -t TAG ... --tmp`. Path defaults to cwd; `-p PATH` marks elsewhere. 7-day TTL. Tags accept positional or `-t/--tag`; both forms may be mixed.
+
+## `pin`
+
+```
+doma pin <new-tag> -t TAG [-t TAG ...] [-x TAG ...] [--ttl DUR] [--dry-run] [--json]
+```
+
+Save the current selection as a new tag for seven days or the duration given by `--ttl`. At least one `-t` is required. Each directory must match every `-t` and none of the `-x` selectors. Both flags accept tags, globs and dynamic sets.
+
+Use `-n` or `--dry-run` to preview the paths. With `--json`, both preview and save return one object containing `tag`, `expires_at` (Unix seconds), `dry_run` and a sorted `paths` array.
+
+An empty selection exits 3. If the name already exists or a selected registration moves or disappears during the operation, the command exits 4 and creates no tag. See [TTL and marks](../../usage/ttl-and-marks/) for examples.
 
 ## `rm`
 

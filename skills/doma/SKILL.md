@@ -53,6 +53,7 @@ unrelated work.
 | "Track all of these as `<name>`" | `doma add <path1> <path2> ... -t <name>` | Multi-path is one command |
 | "Bookmark this for review" / "Remember this for later" | `doma mark <bookmark-name>` | cwd + 7-day TTL — equivalent to `add . -t NAME --tmp`, just shorter |
 | "Mark these for the auth review session" | `doma mark -p <each-path> auth-review` | One call per path; tags accumulate. `-p` skips the cd dance |
+| "Save the failures so I can retry tomorrow" | `doma pin retry/build -t @failed --ttl 2d` | Use an unused tag name and pin before the next run |
 | "Save this for the next week" | `doma add . -t reading --tmp` | Or `doma mark reading` |
 | "Save this for two days" | `doma add . -t reading --ttl 2d` | Custom duration; `mark` only covers the 7d default |
 | "Untag this" | `doma rm <path> -t <tag>` | Removes the tag; the path entry stays if it has other tags |

@@ -5,6 +5,7 @@ require "../utils/runtime"
 require "../utils/suggester"
 require "./commands/add_command"
 require "./commands/mark_command"
+require "./commands/pin_command"
 require "./commands/rm_command"
 require "./commands/prune_command"
 require "./commands/list_command"
@@ -27,7 +28,7 @@ module Doma
   module CLI
     class Runner
       KNOWN_COMMANDS = %w[
-        add mark rm remove prune list ls cd info tags rename move mv
+        add mark pin rm remove prune list ls cd info tags rename move mv
         stats status run export import setup doctor config trash tui
         version help -V --version -h --help
       ]
@@ -71,6 +72,8 @@ module Doma
           AddCommand.new.run(args)
         when "mark"
           MarkCommand.new.run(args)
+        when "pin"
+          PinCommand.new.run(args)
         when "rm", "remove"
           RmCommand.new.run(args)
         when "prune"
@@ -202,6 +205,7 @@ module Doma
       COMMAND_LISTING = [
         {"add [<path>]", "Register a path (defaults to .) with tags"},
         {"mark <tag> ...", "Tag cwd with temporary (7d) tags  (alias of add . -t … --tmp)"},
+        {"pin <new-tag> -t TAG", "Save a selection as a new temporary tag"},
         {"rm <path>", "Remove tag(s) or the path itself"},
         {"prune --gone|--expired", "Bulk-delete missing paths or expired tags"},
         {"move <old> <new>", "Move a registered path (tags carry over)"},

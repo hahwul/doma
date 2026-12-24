@@ -1732,6 +1732,74 @@ describe "doma setup install advanced" do
   end
 end
 
+describe "doma pin" do
+  it "saves the selected failures before another run replaces them" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      env = {"DOMA_HOME" => home}
+      seed_home(home)
+      run(%w[run shared -- false], env)[:status].exit_code.should eq(1)
+      args = %w[pin retry/build -t @failed -t sh* -x fs --ttl 1d --json]
+      preview = run(args + ["--dry-run"], env)
+      preview[:status].success?.should be_true
+      json = JSON.parse(preview[:out])
+      json["paths"].as_a.map(&.as_s).should eq([SEED_HOME_PATH])
+      json["dry_run"].as_bool.should be_true
+      run(%w[list -t retry/build --json], env)[:out].strip.should eq("[]")
+
+      before = Time.utc.to_unix
+      result = run(args, env)
+      result[:status].success?.should be_true
+      saved = JSON.parse(result[:out])
+      saved["dry_run"].as_bool.should be_false
+      saved["paths"].should eq(json["paths"])
+      saved["tag"].as_s.should eq("retry/build")
+      expiration = saved["expires_at"].as_i64
+      expiration.should be >= before + 86_400
+      expiration.should be <= Time.utc.to_unix + 86_400
+      run(%w[run @failed -- true], env)[:status].success?.should be_true
+      run(%w[list -t @failed --json], env)[:out].strip.should eq("[]")
+      entries = JSON.parse(run(%w[list -t retry/build --json], env)[:out]).as_a
+      entries.map(&.["path"].as_s).should eq([SEED_HOME_PATH])
+      entries.first["expirations"]["retry/build"].as_i64.should eq(expiration)
+    end
+  end
+
+  it "defaults to seven days and refuses to change existing tags" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      env = {"DOMA_HOME" => home}
+      seed_home(home)
+      before = Time.utc.to_unix
+      result = run(%w[pin review -t shared --json], env)
+      result[:status].success?.should be_true
+      expiration = JSON.parse(result[:out])["expires_at"].as_i64
+      expiration.should be >= before + 604_800
+      expiration.should be <= Time.utc.to_unix + 604_800
+      run(%w[pin review -t scratch], env)[:status].exit_code.should eq(4)
+      run(%w[pin shared -t scratch --dry-run], env)[:status].exit_code.should eq(4)
+      run(%w[list -t review --paths], env)[:out].lines.size.should eq(2)
+      run(%w[list -t scratch -t review --json], env)[:out].strip.should eq("[]")
+    end
+  end
+
+  it "requires a valid new name and a nonempty selection" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      env = {"DOMA_HOME" => home}
+      run(%w[pin review -t @failed --dry-run], env)[:status].exit_code.should eq(3)
+      File.exists?(File.join(home, "doma.db")).should be_false
+      seed_home(home)
+      [%w[pin -t shared], %w[pin review later -t shared], %w[pin review -x scratch],
+       %w[pin @dirty -t shared], %w[pin review -t @unknown], %w[pin review -t shared --ttl 0s]].each do |args|
+        run(args, env)[:status].exit_code.should eq(2)
+      end
+      run(%w[pin review -t missing], env)[:status].exit_code.should eq(3)
+      run(%w[tags --names], env)[:out].lines.should_not contain("review")
+    end
+  end
+end
+
 # ---------- mark validation ----------
 
 describe "doma mark validation" do
@@ -1870,11 +1938,11 @@ describe "doma setup completion" do
     end
   end
 
-  it "[zsh/fish] add @sets for list/run/status" do
+  it "[zsh/fish] add @sets for list/run/status/pin" do
     pending! "binary not built" unless File.exists?(DOMA_BIN)
     run(["setup", "completion", "zsh"])[:out].should contain("tags+=(@failed @dirty @ahead @behind @unreleased)")
     fish = run(["setup", "completion", "fish"])[:out]
-    fish.should contain("__fish_seen_subcommand_from list ls run status' -s t -l tag -x -a '@failed @dirty @ahead @behind @unreleased'")
+    fish.should contain("__fish_seen_subcommand_from list ls run status pin' -s t -l tag -x -a '@failed @dirty @ahead @behind @unreleased'")
     fish.should contain("__fish_seen_subcommand_from run; and test (count (commandline -opc)) -le 2' -a '@failed @dirty @ahead @behind @unreleased'")
   end
 

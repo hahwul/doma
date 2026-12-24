@@ -91,6 +91,38 @@ class Doma::Database
     end
   end
 
+  # Selectors can involve slow Git probes, so we select before taking the
+  # writer lock. Check both ID and path while inserting to catch moves and
+  # re-registrations. A single stale entry rolls back the entire pin.
+  def pin(name : String, entries : Array(Entry), ttl : Int64) : Int64
+    name = Validator.tag!(name)
+    raise ValidationError.new("cannot pin an empty selection") if entries.empty?
+    raise ValidationError.new("duration must be positive") if ttl <= 0
+    deadline = 0_i64
+    transaction do |cnn|
+      now = Time.utc.to_unix
+      deadline = now + ttl
+      tag = cnn.exec("INSERT INTO tags (name, created_at) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", name, now)
+      raise ConflictError.new("tag already exists: #{name}") unless tag.rows_affected == 1
+
+      Sql.each_batch(entries, per_row: 2, fixed: 2) do |batch|
+        pairs = Sql.placeholders_for(batch.size, "(?, ?)")
+        args = Array(DB::Any).new(batch.size * 2 + 2)
+        batch.each { |entry| args << entry.id << entry.path }
+        args << tag.last_insert_id << deadline
+        inserted = cnn.exec(<<-SQL, args: args)
+          WITH selected(id, path) AS (VALUES #{pairs})
+          INSERT INTO directory_tags (directory_id, tag_id, expires_at)
+          SELECT d.id, ?, ? FROM selected s JOIN directories d ON d.id = s.id AND d.path = s.path
+          SQL
+        unless inserted.rows_affected == batch.size
+          raise ConflictError.new("a selected directory changed during pin, retry the command")
+        end
+      end
+    end
+    deadline
+  end
+
   # Run a block inside a single transaction. Used by the importer to
   # group clear + many adds together. The block receives the connection
   # so it can call `*_tx` variants.
