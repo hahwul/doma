@@ -18,6 +18,12 @@ module Doma::CLI
       n
     end
 
+    def self.branch!(name : String, previous : String?) : String
+      raise Doma::ValidationError.new("--branch may only be given once") if previous
+      raise Doma::ValidationError.new("--branch requires a branch name") if name.blank?
+      name
+    end
+
     # At most one positional tag — a second bare word is far more often a
     # command missing its `--` than a second filter. More tags go via
     # repeatable `-t`; all of them AND together.
@@ -87,7 +93,7 @@ module Doma::CLI
     # applies the strict shell-glob rules to every pattern, and `@sets`
     # narrow what's left.
     def self.select(db : Doma::Database, includes : Array(String), excludes : Array(String),
-                    sort : Doma::Database::SortBy, jobs : Int32? = nil) : Array(Doma::Entry)
+                    sort : Doma::Database::SortBy, jobs : Int32? = nil, *, branch : String? = nil) : Array(Doma::Entry)
       includes, set_in = split_sets(includes)
       excludes, set_ex = split_sets(excludes)
       failed = FailedFilter.new(set_in, set_ex)
@@ -96,7 +102,7 @@ module Doma::CLI
         next unless failed.matches?(entry.path)
         entries << entry if Doma::TagGlob.satisfy?(entry.tags, includes, excludes)
       end
-      apply_git_sets(entries, set_in, set_ex, jobs)
+      apply_git_sets(entries, set_in, set_ex, jobs, branch: branch)
     end
 
     # Splits `@set` names out of a selector list → {tags, sets}. Unknown
@@ -113,16 +119,17 @@ module Doma::CLI
 
     # Each worker reuses its status for both include and exclude predicates.
     def self.apply_git_sets(entries : Array(Doma::Entry), includes : Array(String), excludes : Array(String),
-                            jobs : Int32? = nil) : Array(Doma::Entry)
-      return entries if includes.empty? && excludes.empty?
+                            jobs : Int32? = nil, *, branch : String? = nil) : Array(Doma::Entry)
+      return entries if !branch && includes.empty? && excludes.empty?
       selectors = (includes + excludes).uniq.reject("@failed")
-      return entries if selectors.empty?
+      return entries if selectors.empty? && !branch
       unless Doma::GitStatus.available?
         raise Doma::Error.new("git executable not found on PATH",
-          hint: "#{selectors.first} shells out to git; install it or put it on your PATH")
+          hint: "#{branch ? "--branch" : selectors.first} shells out to git; install it or put it on your PATH")
       end
       hits = Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |entry|
-        status = nil
+        status = Doma::GitStatus.probe(entry.path) if branch
+        next false if status && status.branch != branch
         selectors.all? do |name|
           member = if predicate = STATUS_SETS[name]?
                      status ||= Doma::GitStatus.probe(entry.path)

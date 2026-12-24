@@ -49,11 +49,12 @@ module Doma::CLI
       # (what its non-TTY / `--first` fallback promises).
       sort : Doma::Database::SortBy? = nil
       group_by_tag = false
+      branch : String? = nil
       excludes = [] of String
       positional = [] of String
 
       parser = OptionParser.new do |p|
-        p.banner = "Usage: doma list [<query>] [-t TAG ...] [-x TAG ...] [--by path|recent|tag] [--check] [--include-expired] [--json] [--paths] [-0] [--pick]\n" \
+        p.banner = "Usage: doma list [<query>] [-t TAG ...] [-x TAG ...] [--branch NAME] [--by path|recent|tag] [--check] [--include-expired] [--json] [--paths] [-0] [--pick]\n" \
                    "  (aliases for 'recent': 'used', 'recency')"
         # Repeatable / comma-separated, mirroring `add` and `rm`. Multiple
         # tags AND together — i.e. only directories carrying every listed
@@ -62,6 +63,9 @@ module Doma::CLI
           # Reject `-t ''`, `-t '   '`, `-t ',,'` — anything that would
           # collapse to an empty filter and silently match every path.
           Doma::Validator.split_tag_flag!(t).each { |x| tags << x }
+        end
+        p.on("--branch NAME", "Only Git worktrees currently on this exact branch") do |name|
+          branch = SweepArgs.branch!(name, branch)
         end
         p.on("-x TAG", "--exclude=TAG", "Drop directories carrying TAG (repeatable, glob ok)") do |t|
           Doma::Validator.split_tag_flag!(t, "-x").each { |x| excludes << x }
@@ -147,8 +151,8 @@ module Doma::CLI
         (tag_in + tag_ex).each { |pattern| Doma::TagGlob.validate!(pattern) }
         filter = Filter.new(tag_in, tag_ex, query.try(&.unicode_normalize(:nfc).downcase))
         failed = SweepArgs::FailedFilter.new(set_in, set_ex)
-        dynamic = !set_in.empty? || !set_ex.empty?
-        git_sets = {set_in, set_ex}.any? { |sets| sets.any? { |name| name != "@failed" } }
+        dynamic = !branch.nil? || !set_in.empty? || !set_ex.empty?
+        git_sets = !branch.nil? || {set_in, set_ex}.any? { |sets| sets.any? { |name| name != "@failed" } }
         stream = !group_by_tag && !git_sets && !pick_mode
         sep = null_sep ? '\0' : '\n'
         written = false
@@ -243,7 +247,13 @@ module Doma::CLI
         end
 
         if git_sets || pick_mode
-          entries = SweepArgs.apply_git_sets(entries, set_in, set_ex)
+          entries = SweepArgs.apply_git_sets(entries, set_in, set_ex, branch: branch)
+          if entries.empty? && branch && !json_mode
+            message = "no matching directories on branch '#{branch}'"
+            raise Doma::NotFoundError.new(message) if pick_mode
+            STDERR.puts Doma::TUI::Text.sanitize(message)
+            return
+          end
           hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
           if pick_mode
             return run_pick(db, entries, pick_query, pick_override, tags, excludes, query)

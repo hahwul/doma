@@ -48,14 +48,18 @@ module Doma::CLI
       json_mode = false
       jobs : Int32? = nil
       flag_tags = [] of String
+      branch : String? = nil
       excludes = [] of String
       positional_tags = [] of String
       cmd_args = [] of String
 
       parser = OptionParser.new do |p|
-        p.banner = "Usage: doma run (<tag> | -t TAG)... [-x TAG]... [--fail-fast] [--parallel [--jobs N]] [--no-header] [--dry-run] [--json] -- <cmd> [args...]"
+        p.banner = "Usage: doma run (<tag> | -t TAG)... [-x TAG]... [--branch NAME] [--fail-fast] [--parallel [--jobs N]] [--no-header] [--dry-run] [--json] -- <cmd> [args...]"
         p.on("-t TAG", "--tag=TAG", "Tag selector (repeatable or comma-separated; AND with the positional tag)") do |t|
           flag_tags.concat(Doma::Validator.split_tag_flag!(t))
+        end
+        p.on("--branch NAME", "Only Git worktrees currently on this exact branch") do |name|
+          branch = SweepArgs.branch!(name, branch)
         end
         p.on("-x TAG", "--exclude=TAG", "Skip directories carrying TAG (repeatable or comma-separated, glob ok)") do |t|
           excludes.concat(Doma::Validator.split_tag_flag!(t, "-x"))
@@ -119,7 +123,7 @@ module Doma::CLI
         raise Doma::ValidationError.new("command is required after '--'") if had_separator
         raise Doma::ValidationError.new(
           "no command to run — commands go after a '--' separator",
-          hint: missing_separator_hint(tag_first, flag_tags, excludes, positional_tags)
+          hint: missing_separator_hint(tag_first, flag_tags, excludes, positional_tags, branch)
         )
       end
 
@@ -131,7 +135,7 @@ module Doma::CLI
       targets = Doma::Database.open do |db|
         # A preview needs paths and the exact count, but no environment
         # variables. A single glob also has a path projection.
-        if dry_run && tags.none?(&.starts_with?('@')) && excludes.none?(&.starts_with?('@'))
+        if dry_run && !branch && tags.none?(&.starts_with?('@')) && excludes.none?(&.starts_with?('@'))
           (tags + excludes).each { |pattern| Doma::TagGlob.validate!(pattern) }
           return preview_json(db, tags, excludes) if json_mode
           paths = [] of String
@@ -145,7 +149,10 @@ module Doma::CLI
           return if quiet
           return preview(paths, tags, excludes, cmd_args, json_mode)
         end
-        matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs)
+        matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs, branch: branch)
+        if matches.empty? && branch
+          raise Doma::NotFoundError.new("no matching directories on branch '#{branch}'", hint: SweepArgs.miss_hint(tags, db))
+        end
         no_targets!(db, tags, excludes) if matches.empty?
         matches
       end
@@ -336,8 +343,8 @@ module Doma::CLI
           next
         end
         case a
-        when "-t", "--tag"               then return false
-        when "-x", "--exclude", "--jobs" then skip = true
+        when "-t", "--tag"                           then return false
+        when "-x", "--exclude", "--jobs", "--branch" then skip = true
         else
           return false if a.starts_with?("-t") || a.starts_with?("--tag=")
           return true unless a.starts_with?('-')
@@ -353,7 +360,7 @@ module Doma::CLI
     # cmd`). Every -t and -x is carried over so the suggestion never
     # widens the target set. Falls back to the generic form when there
     # isn't enough to reconstruct.
-    private def missing_separator_hint(tag_first : Bool, flag_tags : Array(String), excludes : Array(String), positional_tags : Array(String)) : String
+    private def missing_separator_hint(tag_first : Bool, flag_tags : Array(String), excludes : Array(String), positional_tags : Array(String), branch : String?) : String
       tag = nil
       cmd = positional_tags
       if positional_tags.size >= 2 && (flag_tags.empty? || tag_first)
@@ -364,6 +371,7 @@ module Doma::CLI
       parts = tag ? [tag] : [] of String
       flag_tags.each { |t| parts << "-t" << t }
       excludes.each { |t| parts << "-x" << t }
+      parts << "--branch" << branch if branch
       "did you mean: doma run #{Process.quote(parts)} -- #{Process.quote(cmd)}"
     end
 

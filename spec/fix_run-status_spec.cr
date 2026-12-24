@@ -208,6 +208,7 @@ describe "Git selector probes" do
     pending! "binary not built" unless File.exists?(FIX_RS_BIN)
     with_rs_home do |home|
       repo = rs_repo(File.join(home, "repo"))
+      rs_git(repo, "branch", "-M", "feature/cart")
       File.write(File.join(repo, "new.txt"), "dirty")
       rs(["add", repo, "-t", "x"], home)[:status].success?.should be_true
       [
@@ -215,6 +216,7 @@ describe "Git selector probes" do
         ["run", "@dirty", "-x", "@behind", "--dry-run", "--json", "--", "true"],
         ["status", "@dirty", "-x", "@behind", "--json"],
       ].each_with_index do |args, i|
+        args.insert(1, "--branch=feature/cart")
         trace = File.join(home, "trace-#{i}")
         output = IO::Memory.new
         env = rs_env(home).merge({"GIT_TRACE2_EVENT" => trace})
@@ -226,6 +228,47 @@ describe "Git selector probes" do
         end
         probes.should eq(1)
       end
+    end
+  end
+end
+
+describe "current branch selection" do
+  it "uses the same exact branch across paths, picks, status, previews and execution" do
+    pending! "binary not built" unless File.exists?(FIX_RS_BIN)
+    with_rs_home do |home|
+      clean = rs_repo(File.join(home, "clean"))
+      dirty = rs_repo(File.join(home, "dirty"))
+      other = rs_repo(File.join(home, "other"))
+      detached = rs_repo(File.join(home, "detached"))
+      gone = File.join(home, "gone").tap { |dir| Dir.mkdir(dir) }
+      [clean, dirty].each { |repo| rs_git(repo, "branch", "-M", "main") }
+      rs_git(other, "branch", "-M", "main-old")
+      rs_git(detached, "checkout", "-q", "--detach")
+      File.write(File.join(dirty, "pending"), "draft")
+      rs(["add", clean, dirty, other, detached, gone, home, "-t", "work"], home)[:status].success?.should be_true
+      Dir.delete(gone)
+
+      rs(%w[list --branch main --paths], home)[:out].lines.should eq([clean, dirty])
+      scope = %w[-t work --branch main -x @dirty]
+      rs(["list", "--pick", "--first"] + scope, home)[:out].chomp.should eq(clean)
+      rs(["list", "--by", "tag", "-0"] + scope, home)[:out].should eq("#{clean}\0")
+      [
+        ["list", "--json"] + scope,
+        ["status", "--json"] + scope,
+        ["run", "--dry-run", "--json"] + scope + ["--", "true"],
+        ["run", "--parallel", "--json"] + scope + ["--", "true"],
+      ].each do |args|
+        result = rs(args, home)
+        result[:status].success?.should be_true
+        JSON.parse(result[:out]).as_a.map(&.["path"].as_s).should eq([clean])
+      end
+
+      rs(%w[status --branch Main --json], home)[:out].strip.should eq("[]")
+      rs(%w[run work --branch Main -- true], home)[:status].exit_code.should eq(3)
+      rs(%w[run --branch main -- true], home)[:status].exit_code.should eq(2)
+      rs(%w[run --branch main -t work echo hi], home)[:err].should contain("--branch main -- echo hi")
+      rs(%w[list --branch main --branch other], home)[:status].exit_code.should eq(2)
+      rs(["status", "--branch", ""], home)[:status].exit_code.should eq(2)
     end
   end
 end

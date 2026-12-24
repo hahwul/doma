@@ -90,7 +90,7 @@ The two flags are mutually exclusive.
 ## `list`
 
 ```
-doma list [<query>] [-t TAG]... [-x TAG]... [--by path|recent|tag]
+doma list [<query>] [-t TAG]... [-x TAG]... [--branch NAME] [--by path|recent|tag]
                     [--check] [--include-expired]
                     [--json] [--paths] [-0]
                     [--pick [--first | --builtin] [--query Q]]
@@ -126,11 +126,13 @@ With `--json`, stdout contains a JSON object. A match has `"found": true`. A mis
 ## `run`
 
 ```
-doma run (<tag> | -t TAG)... [-x TAG]... [--fail-fast] [--parallel [--jobs N]] [--no-header]
+doma run (<tag> | -t TAG)... [-x TAG]... [--branch NAME] [--fail-fast] [--parallel [--jobs N]] [--no-header]
                           [-n | --dry-run] [--json] -- <cmd> [args...]
 ```
 
 `--` is required. `--fail-fast` is sequential-only. One tag goes positionally; AND more with repeatable `-t/--tag`, and drop directories with repeatable `-x/--exclude` (`run crystal -x archived -- …`). Both flags also split on commas (`-x archived,tmp`), as in `list`; glob patterns (`*`, `?`) work in every position. An include tag is required — `-x` alone would sweep everything else.
+
+Use `--branch NAME` with `list`, `run`, or `status` to keep only worktrees currently on that exact Git branch. Names are case-sensitive. Detached HEADs, missing directories, and non-repositories do not match. This filter requires Git and never switches branches or fetches. `run` still requires a positive tag or set selector.
 
 Dynamic sets work wherever a tag does, in `list`, `run`, and `status`: `@failed` (directories that failed the last `doma run`), `@dirty` (git repos with uncommitted changes), `@ahead` (ahead of the upstream; a branch with no upstream is not a member), `@behind` (behind the upstream as of the last fetch — doma never fetches), and `@unreleased` (commits since the nearest tag; a repo with no tags is not a member). An unknown `@name` exits 2. Shell completion offers the sets after `-t`, `-x`, and the positional tag of `run` / `status`.
 
@@ -142,7 +144,7 @@ Dynamic sets work wherever a tag does, in `list`, `run`, and `status`: `@failed`
 ## `status`
 
 ```
-doma status [<tag> | -t TAG]... [-x TAG]... [--dirty] [--jobs N] [--json]
+doma status [<tag> | -t TAG]... [-x TAG]... [--branch NAME] [--dirty] [--jobs N] [--json]
 ```
 
 Reports each tagged directory's git working-tree state — branch, ahead/behind vs upstream, dirty-file count, stash count, and the age of the last commit. No tag scans every tracked directory; `-t` ANDs more tags and `-x` drops directories carrying a tag, as in `run`. `--dirty` shows only repos with uncommitted changes. Probes run in parallel (`--jobs` to tune; default CPU count) by shelling out to `git`; non-git and missing paths are surfaced too. See [Git status](../../usage/status/).
