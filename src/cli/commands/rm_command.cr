@@ -70,7 +70,7 @@ module Doma::CLI
           if cleaned_tags.empty?
             removed = if batch
                         batch[abs]?
-                      elsif candidate = db.find_entry(abs)
+                      elsif candidate = db.removal_target(abs)
                         if hard
                           db.remove_selected!([candidate], missing_only: false) { }.first?
                         else
@@ -140,7 +140,7 @@ module Doma::CLI
       return if paths.size < 2 || paths.uniq.size != paths.size
       candidates = paths.map do |path|
         return unless path.starts_with?('/')
-        db.find_entry(path) || return
+        db.removal_target(path) || return
       end
       Trash.remove!(db, candidates).to_h { |entry| {entry.path, entry} }
     end
@@ -155,7 +155,7 @@ module Doma::CLI
     end
 
     private def registered_path?(db : Doma::Database, raw : String) : Bool
-      !db.find_entry(db.row_path(raw)).nil?
+      !db.removal_target(db.row_path(raw)).nil?
     rescue Doma::ValidationError
       false # relative input with no cwd: only the short_id reading is left
     end

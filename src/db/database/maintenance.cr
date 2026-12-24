@@ -91,10 +91,20 @@ class Doma::Database
     cleanup_orphans_tx(cnn) if result.rows_affected > 0
   end
 
+  # The actual trash snapshot is read under the writer lock. Selection
+  # needs just enough to recognize the same registration at that point.
+  record RemovalTarget, id : Int64, path : String, short_id : String
+
+  def removal_target(path : String) : RemovalTarget?
+    if pair = @db.query_one?("SELECT id, short_id FROM directories WHERE path = ?", path, as: {Int64, String})
+      RemovalTarget.new(pair[0], path, pair[1])
+    end
+  end
+
   # Revalidate the identity under BEGIN IMMEDIATE. A concurrent move keeps
   # the id, and replacing a registration can reuse its path. Neither is the
   # row the caller selected. Never wait for the trash lock inside this block.
-  def remove_selected!(candidates : Array(Entry), *, missing_only : Bool, &) : Array(Entry)
+  def remove_selected!(candidates : Array(Entry) | Array(RemovalTarget), *, missing_only : Bool, &) : Array(Entry)
     selected = [] of Entry
     return selected if candidates.empty?
     transaction do |cnn|
