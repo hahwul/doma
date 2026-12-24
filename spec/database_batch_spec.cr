@@ -47,6 +47,26 @@ describe "Batched SQLite operations" do
     end
   end
 
+  it "skips unchanged associations but still resets a deadline to permanent" do
+    with_temp_db do |db|
+      path = "/batch/existing"
+      deadline = Time.utc.to_unix + 3600
+      id = db.add(path, ["work"], validate_path: false, expires_at: deadline)
+      db.db.exec("CREATE TABLE writes (id INTEGER)")
+      db.db.exec(<<-SQL)
+        CREATE TRIGGER record_update AFTER UPDATE ON directory_tags
+        BEGIN
+          INSERT INTO writes VALUES (NEW.directory_id);
+        END
+        SQL
+      db.add(path, ["work"], validate_path: false, expires_at: deadline).should eq(id)
+      db.db.scalar("SELECT COUNT(*) FROM writes").should eq(0)
+      db.add(path, ["work"], validate_path: false)
+      db.db.scalar("SELECT COUNT(*) FROM writes").should eq(1)
+      db.tag_expirations(id).should be_empty
+    end
+  end
+
   it "preserves live TTLs on restore and refreshes them on add across batches" do
     with_temp_db do |db|
       path = File.join(Doma::Config.home, "many")

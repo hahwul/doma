@@ -61,7 +61,8 @@ class Doma::Database
                elsif merge
                  MERGE_KEEP_LONGER_TTL
                else
-                 "ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at = excluded.expires_at"
+                 "ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at = excluded.expires_at " \
+                 "WHERE directory_tags.expires_at IS NOT excluded.expires_at"
                end
     Sql.each_batch(tags, per_row: 2, fixed: 1) do |batch|
       pairs = Sql.placeholders_for(batch.size, "(?, ?)")
