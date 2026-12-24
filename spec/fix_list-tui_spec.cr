@@ -57,6 +57,24 @@ describe "list/tui fixes" do
   end
 
   describe "doma list" do
+    it "distinguishes ambiguous, filtered-out and missing picks without stamping usage" do
+      pending! "binary not built" unless File.exists?(FIX_LT_BIN)
+      with_temp_db do |db|
+        home = Doma::Config.home
+        db.add("/p/a", %w[work a], validate_path: false)
+        db.add("/p/b", %w[work b], validate_path: false)
+        args = %w[-q list -t work --pick --query]
+        ambiguous = lt_run(args + ["#work"], home)
+        ambiguous[:status].exit_code.should eq(4)
+        ambiguous[:err].should contain("matches 2 directories")
+        miss = lt_run(args + ["unknown"], home)
+        miss[:status].exit_code.should eq(3)
+        miss[:err].should contain("no directories match 'unknown'")
+        db.directories.map(&.last_used_at).should eq([0, 0])
+        lt_run(args + ["#b"], home)[:out].should eq("/p/b\n")
+      end
+    end
+
     it "uses the last --by value for JSON output and picking" do
       pending! "binary not built" unless File.exists?(FIX_LT_BIN)
       with_lt_home do |home|

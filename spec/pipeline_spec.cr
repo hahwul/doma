@@ -128,3 +128,55 @@ describe "literal path filters" do
     end
   end
 end
+
+describe "streamed selectors" do
+  it "deduplicates a glob after checking depth and expiry in both sort orders" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_temp_db do |db|
+      home = Doma::Config.home
+      db.add("/p/a", %w[work/one work/two keep], validate_path: false)
+      db.add("/p/b", %w[work/deep/only], validate_path: false)
+      db.add("/p/c", %w[work/old], validate_path: false, expires_at: 1_i64)
+      db.add("/p/d", %w[work/last], validate_path: false)
+      db.bump_used!("/p/d")
+      args = %w[list -t work/* -0]
+      run_doma(home, args).should eq("/p/a\0/p/d\0")
+      run_doma(home, args + %w[--by recent --include-expired]).should eq("/p/d\0/p/a\0/p/c\0")
+      run_doma(home, %w[-q list -t work/* --pick --first]).should eq("/p/d\n")
+      run_doma(home, %w[-q run work/* --dry-run -- true]).should eq("/p/a\n/p/d\n")
+      rows = JSON.parse(run_doma(home, %w[run work/* -x ke* --dry-run --json -- true]))
+      rows.as_a.map(&.["path"].as_s).should eq(["/p/d"])
+    end
+  end
+
+  it "keeps failed selectors ordered across the SQLite bind budget" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_temp_db do |db|
+      home = Doma::Config.home
+      %w[a b c].each { |name| db.add("/p/#{name}", ["work"], validate_path: false) }
+      db.add("/p/c", ["expired"], validate_path: false, expires_at: 1_i64)
+      db.bump_used!("/p/c")
+      args = %w[list -t @failed -t work --by recent --paths]
+      {0, Doma::Sql::MAX_BINDS - 3, Doma::Sql::MAX_BINDS + 1}.each do |size|
+        Doma::LastRun.save(%w[/p/c /p/a /p/c] + Array.new(size) { |i| "/gone/#{i}" })
+        run_doma(home, args).should eq("/p/c\n/p/a\n")
+        run_doma(home, %w[list -x @failed --paths]).should eq("/p/b\n")
+        run_doma(home, %w[-q run @failed -t work --dry-run -- true]).should eq("/p/a\n/p/c\n")
+        run_doma(home, %w[list -t @failed -x @failed --json]).should eq("[]\n")
+      end
+      Doma::LastRun.save([] of String)
+      run_doma(home, %w[list -t @failed --json]).should eq("[]\n")
+    end
+  end
+
+  it "counts nested groups once and retains lexical leaf order" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_temp_db do |db|
+      db.add("/p/a", %w[work work/b work/a work/sub/z], validate_path: false)
+      db.add("/p/b", %w[work/sub/z], validate_path: false)
+      run_doma(Doma::Config.home, %w[tags --tree --all]).should eq(
+        "work/\t4\n  ├─ sub/\t2\n  │  └─ z\t2\n  ├─ a\t1\n  └─ b\t1\n\nwork\t1\n"
+      )
+    end
+  end
+end

@@ -44,6 +44,7 @@ def check(binary, home):
     run("list", "--json")
     count = 100_000
     seed(db, count)
+    (home / "last_run.json").write_text('["/bench/42", "/bench/7"]')
     # Each fixture entry has one expiration object. Export adds a root
     # object. Count single-byte delimiters so chunks need no overlap.
     cases = {
@@ -54,6 +55,8 @@ def check(binary, home):
         "text": (["list", "--check"], b"\n", count),
         "export": (["export", "--json"], b"{", count * 2 + 1),
         "preview": (["run", "work", "--dry-run", "--json", "--", "true"], b"{", count),
+        "glob": (["run", "w*", "--dry-run", "--json", "--", "true"], b"{", count),
+        "retry": (["list", "-t", "@failed", "-t", "work", "-0"], b"\0", 2),
         "grouped": (["list", "--by", "tag", "-0"], b"\0", count),
         "pick": (["-q", "list", "--pick", "--first", "-t", "work"], b"\n", 1),
         "names": (["tags", "--names"], b"\n", 3),
