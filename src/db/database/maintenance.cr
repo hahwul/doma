@@ -4,6 +4,16 @@
 class Doma::Database
   # ---------- Maintenance ----------
 
+  # Doctor only reports a count. A path-only scan can use the
+  # covering path index and retain no entries.
+  def dead_path_count : Int64
+    count = 0_i64
+    @db.query_each("SELECT path FROM directories") do |row|
+      count += 1 if missing_directory?(row.read(String))
+    end
+    count
+  end
+
   # Returns entries whose registered path no longer exists on disk.
   # `Dir.exists?` rather than `File.exists?` because we explicitly
   # store directories — a path that's been replaced by a regular file
