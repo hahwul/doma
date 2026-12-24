@@ -75,16 +75,15 @@ module Doma::CLI
           puts
           return
         end
-        # Only the tree needs to retain the visible summaries.
-        tags = [] of Doma::Database::TagSummary
+        tree = TreeNode.new if tree_mode
         hidden = 0
         any = false
         db.each_tag_summary(check_name: !show_all) do |tag, is_name|
           any = true
           if is_name
             hidden += 1
-          elsif tree_mode
-            tags << tag
+          elsif root = tree
+            root.add(tag)
           else
             puts "#{tag.name}\t#{tag.count}"
           end
@@ -94,7 +93,7 @@ module Doma::CLI
           return
         end
 
-        render_tree(tags) if tree_mode
+        tree.try { |root| render_tree(root) }
         if hidden > 0 && !Doma::Logger.quiet?
           STDERR.puts "(#{hidden} name #{hidden == 1 ? "tag" : "tags"} hidden: one directory each, same as its basename; --all shows them)"
         end
@@ -110,32 +109,31 @@ module Doma::CLI
       getter children = {} of String => TreeNode
       getter leaves = [] of Doma::Database::TagSummary
 
-      # Sum of every leaf below this node, regardless of depth. Used for
-      # the bracketed group-total in the rendered header.
-      def total_count : Int64
-        sub = @children.each_value.sum(&.total_count)
-        sub + @leaves.sum(&.count)
+      getter total_count = 0_i64
+
+      def add(tag : Doma::Database::TagSummary)
+        node = self
+        # Each leaf only needs its last segment. Siblings arrive in
+        # name order from each_tag_summary, even with nested groups.
+        start = 0
+        while slash = tag.name.byte_index('/', start)
+          segment = tag.name.byte_slice(start, slash - start)
+          node = node.children[segment] ||= TreeNode.new
+          node.increment(tag.count)
+          start = slash + 1
+        end
+        leaf = start.zero? ? tag : Doma::Database::TagSummary.new(tag.name.byte_slice(start), tag.count)
+        node.leaves << leaf
+      end
+
+      protected def increment(count : Int64)
+        @total_count += count
       end
     end
 
-    private def render_tree(tags : Array(Doma::Database::TagSummary))
+    private def render_tree(root : TreeNode)
       color = Doma::Logger.color_enabled?
-      root = TreeNode.new
-      flat = [] of Doma::Database::TagSummary
-
-      tags.each do |t|
-        if t.name.includes?('/')
-          # Walk/create the parent segments; the last segment is the leaf.
-          # A bare `work` can coexist with `work/proj` — leaves and
-          # children render as siblings.
-          node = root
-          t.name.split('/')[0...-1].each { |seg| node = node.children[seg] ||= TreeNode.new }
-          node.leaves << t
-        else
-          flat << t
-        end
-      end
-
+      flat = root.leaves
       sorted_groups = root.children.keys.sort!
       sorted_groups.each_with_index do |prefix, idx|
         node = root.children[prefix]
@@ -157,7 +155,7 @@ module Doma::CLI
       # `├─` to `└─` and the indent for that branch drops the vertical
       # bar, matching standard `tree(1)` output.
       group_keys = node.children.keys.sort!
-      leaves = node.leaves.sort_by(&.name)
+      leaves = node.leaves
       total_siblings = group_keys.size + leaves.size
 
       idx = 0
@@ -177,7 +175,7 @@ module Doma::CLI
         connector = last ? "└─" : "├─"
         # Show only the final segment in the tree; the parent path is
         # already implied by the indentation.
-        tail = leaf.name.split('/').last
+        tail = leaf.name
         tail_str = color ? tail.colorize(:yellow).to_s : tail
         puts "#{indent}#{connector} #{tail_str}\t#{leaf.count}"
       end

@@ -130,12 +130,19 @@ module Doma::CLI
 
       targets = Doma::Database.open do |db|
         # A preview needs paths and the exact count, but no environment
-        # variables. Keep the full selector for globs and dynamic sets.
-        if dry_run && SweepArgs.literal_paths?(tags, excludes)
+        # variables. A single glob also has a path projection.
+        if dry_run && tags.none?(&.starts_with?('@')) && excludes.none?(&.starts_with?('@'))
+          (tags + excludes).each { |pattern| Doma::TagGlob.validate!(pattern) }
           return preview_json(db, tags, excludes) if json_mode
           paths = [] of String
-          db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) { |path| paths << path }
-          no_targets!(db, tags, excludes) if paths.empty?
+          quiet = Doma::Logger.quiet?
+          matched = false
+          each_preview_path(db, tags, excludes) do |path|
+            matched = true
+            quiet ? puts(path) : paths << path
+          end
+          no_targets!(db, tags, excludes) unless matched
+          return if quiet
           return preview(paths, tags, excludes, cmd_args, json_mode)
         end
         matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs)
@@ -240,8 +247,18 @@ module Doma::CLI
     private def no_targets!(db : Doma::Database, tags : Array(String), excludes : Array(String)) : NoReturn
       raise Doma::NotFoundError.new(
         "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
-        hint: SweepArgs.miss_hint(tags, db.tag_names)
+        hint: SweepArgs.miss_hint(tags, db)
       )
+    end
+
+    private def each_preview_path(db : Doma::Database, tags : Array(String), excludes : Array(String), &)
+      if SweepArgs.project_paths?(tags, excludes)
+        db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) { |path| yield path }
+      else
+        db.each_directory(tags.first?) do |entry|
+          yield entry.path if Doma::TagGlob.satisfy?(entry.tags, tags, excludes)
+        end
+      end
     end
 
     # Delay the opening bracket until a match exists. A miss must still
@@ -249,7 +266,7 @@ module Doma::CLI
     private def preview_json(db : Doma::Database, tags : Array(String), excludes : Array(String))
       JSON.build(STDOUT) do |json|
         started = false
-        db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) do |path|
+        each_preview_path(db, tags, excludes) do |path|
           json.start_array unless started
           started = true
           {path: path, dry_run: true}.to_json(json)

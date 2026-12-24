@@ -56,8 +56,15 @@ module Doma
     # any exclude pattern — the gate behind `-t`/`-x` and the TUI's
     # `tag:` / `-tag:` tokens.
     def satisfy?(tags : Array(String), includes : Array(String), excludes : Array(String)) : Bool
-      includes.all? { |p| tags.any? { |t| match?(p, t) } } &&
-        excludes.none? { |p| tags.any? { |t| match?(p, t) } }
+      includes.all? { |pattern| matches_any?(pattern, tags) } &&
+        excludes.none? { |pattern| matches_any?(pattern, tags) }
+    end
+
+    private def matches_any?(pattern : String, tags : Array(String)) : Bool
+      return false if tags.empty?
+      return tags.includes?(pattern) unless pattern?(pattern)
+      regex = to_regex(pattern)
+      tags.any? { |tag| regex.matches?(tag) }
     end
 
     def validate!(pattern : String) : Nil

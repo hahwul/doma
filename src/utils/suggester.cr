@@ -10,15 +10,27 @@ module Doma
 
     def suggest(input : String, candidates : Enumerable(String)) : String?
       return if input.empty?
-      max_distance = case input.size
+      length = input.size
+      max_distance = case length
                      when 0..3 then 1
                      when 4..6 then 2
                      else           3
                      end
 
-      # Sorted so ties resolve lexicographically (Finder keeps the first
-      # best match) rather than leaking DB row order into the hint.
-      Levenshtein.find(input, candidates.sort, max_distance)
+      # A length gap alone can rule out most candidates. Track the
+      # lexicographic tie-breaker without sorting or copying the catalog.
+      best = nil
+      candidates.each do |candidate|
+        next if (candidate.size - length).abs > max_distance
+        distance = Levenshtein.distance(input, candidate)
+        next if distance > max_distance
+        return candidate if distance.zero?
+        prior = best
+        next if distance == max_distance && prior && prior <= candidate
+        best = candidate
+        max_distance = distance
+      end
+      best
     end
 
     # Convenience wrapper that returns the rendered hint string ready to
@@ -42,12 +54,22 @@ module Doma
 
       unless input.includes?('/')
         prefix = "#{input}/"
-        children = candidates.select(&.starts_with?(prefix))
+        # Keep at most two examples and one overflow marker per kind.
+        # Direct children win even when deeper entries appeared first.
+        direct = [] of String
+        nested = [] of String
+        candidates.each do |name|
+          next unless name.starts_with?(prefix)
+          if name.byte_index('/', prefix.bytesize)
+            nested << name if nested.size < 3
+          else
+            direct << name
+            break if direct.size == 3
+          end
+        end
+        children = direct.empty? ? nested : direct
         unless children.empty?
-          # `*` stays one level deep; when only deeper tags exist
-          # (`work/team/api`), `work/*` would match nothing — offer `**`.
-          direct = children.reject(&.[prefix.size..].includes?('/'))
-          glob, children = direct.empty? ? {"#{input}/**", children} : {"#{input}/*", direct}
+          glob = direct.empty? ? "#{input}/**" : "#{input}/*"
           sample = children.first(2).join(", ")
           more = children.size > 2 ? ", ..." : ""
           return "did you mean '#{glob}'? (matches #{sample}#{more})"

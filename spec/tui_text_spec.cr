@@ -24,6 +24,10 @@ describe "Doma::TUI::Query.contains" do
     Doma::TUI::Query.contains(entries, "#cli").map(&.path).should eq(["/Users/hahwul/Projects/doma"])
   end
 
+  it "preserves substring matches across rendered tag boundaries" do
+    Doma::TUI::Query.contains(entries, "LI #crys").should eq([entries.first])
+  end
+
   it "is case-insensitive" do
     Doma::TUI::Query.contains(entries, "DOMA").size.should eq(1)
     Doma::TUI::Query.contains(entries, "Crystal").size.should eq(2)

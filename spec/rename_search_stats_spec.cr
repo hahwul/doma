@@ -360,3 +360,17 @@ describe "directory filtering" do
     end
   end
 end
+
+describe "Grouped stats" do
+  it "ranks complete prefixes before limiting and keeps bare tags separate" do
+    with_temp_db do |db|
+      db.add("/a", %w[work work/a work/b dev], validate_path: false)
+      db.add("/b", %w[work work/c dev], validate_path: false)
+      db.add("/c", %w[dev expired/test], validate_path: false, expires_at: 1_i64)
+      stats = db.stats(top_n: 2, group_prefix: true)
+      stats.total_tags.should eq(5)
+      stats.top_tags.map { |t| {t.name, t.count} }.should eq([{"work/*", 3}, {"dev", 2}])
+      db.stats(top_n: 0, group_prefix: true).top_tags.should be_empty
+    end
+  end
+end

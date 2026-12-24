@@ -95,7 +95,7 @@ module Doma::CLI
       states.reject! { |s| probe_excludes.any? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } }
       if states.empty?
         if filtered
-          hint = Doma::Database.open { |db| SweepArgs.miss_hint(tags, db.tag_names) } unless tags.empty?
+          hint = Doma::Database.open { |db| SweepArgs.miss_hint(tags, db) } unless tags.empty?
           raise Doma::NotFoundError.new(
             tags.empty? ? "nothing left after excluding #{SweepArgs.excluded(excludes)}" : "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
             hint: hint

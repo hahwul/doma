@@ -146,26 +146,30 @@ module Doma::CLI
         # Validate every glob before writing a streaming JSON prefix.
         (tag_in + tag_ex).each { |pattern| Doma::TagGlob.validate!(pattern) }
         filter = Filter.new(tag_in, tag_ex, query.try(&.unicode_normalize(:nfc).downcase))
+        failed = SweepArgs::FailedFilter.new(set_in, set_ex)
         dynamic = !set_in.empty? || !set_ex.empty?
-        stream = !group_by_tag && !dynamic && !pick_mode
+        git_sets = {set_in, set_ex}.any? { |sets| sets.any? { |name| name != "@failed" } }
+        stream = !group_by_tag && !git_sets && !pick_mode
         sep = null_sep ? '\0' : '\n'
         written = false
-        # A deterministic pick needs only the first path and, for its
-        # warning, the match count. Close the cursor before stamping usage.
-        if pick_mode && !dynamic && !query && !pick_query &&
-           (pick_override || Doma::Settings.current.selector) == Doma::Settings::SelectorMode::First &&
-           SweepArgs.literal_paths?(tag_in, tag_ex)
-          first = nil
-          count = 0
-          db.each_path(tag_in, tag_ex, by, include_expired) do |path|
-            first ||= path
-            count += 1
-            break if Doma::Logger.quiet?
+        # A noninteractive pick only needs the first path and a count.
+        # Auto must still reject ambiguity, even in quiet mode.
+        if pick_mode && !dynamic
+          mode = pick_override.as?(Doma::Settings::SelectorMode) || Doma::Settings.current.selector
+          if mode.first? || (mode.auto? && !STDIN.tty?)
+            first = nil
+            count = 0
+            first_only = mode.first? && Doma::Logger.quiet?
+            each_pick_path(db, filter, pick_query, by, include_expired, first_only) do |path|
+              first ||= path
+              count += 1
+              break if first_only
+            end
+            if chosen = first
+              return emit_noninteractive(db, chosen, count, tags, mode.first?)
+            end
+            return pick_miss!(db, tags, excludes, query)
           end
-          if chosen = first
-            return emit_first(db, chosen, count, tags)
-          end
-          return run_pick(db, [] of Doma::Entry, pick_query, pick_override, tags, excludes, query)
         end
 
         if paths_only && group_by_tag && !query && tags.empty? && excludes.empty?
@@ -177,7 +181,7 @@ module Doma::CLI
           return
         end
 
-        if paths_only && stream && !query && SweepArgs.literal_paths?(tag_in, tag_ex)
+        if paths_only && stream && !dynamic && !query && SweepArgs.project_paths?(tag_in, tag_ex)
           db.each_path(tag_in, tag_ex, by, include_expired) do |path|
             STDOUT << path << sep
             written = true
@@ -190,7 +194,8 @@ module Doma::CLI
         if json_mode && stream
           JSON.build(STDOUT) do |json|
             json.array do
-              db.each_listing(tag_in.first?, by) do |row|
+              db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
+                next unless failed.matches?(row.path)
                 entry = include_expired ? row : row.active_at(now)
                 write_row(json, entry, check_existence) if filter.matches?(entry)
               end
@@ -209,16 +214,20 @@ module Doma::CLI
         missing = 0
         count_missing = !check_existence && !Doma::Logger.quiet?
         color = stream && !paths_only && Doma::Logger.color_enabled?
-        db.each_listing(tag_in.first?, by) do |row|
+        db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
+          next unless failed.matches?(row.path)
           entry = include_expired ? row : row.active_at(now)
+          matches = filter.matches?(entry)
           if count_hidden && (expired = row.tags.size - entry.tags.size) > 0
-            if dynamic
+            if !dynamic
+              hidden += expired if filter.matches?(row)
+            elsif matches && git_sets
               hidden_by_id[row.id] = expired
-            elsif filter.matches?(row)
+            elsif matches
               hidden += expired
             end
           end
-          next unless filter.matches?(entry)
+          next unless matches
           unless stream
             entries << entry
             next
@@ -243,7 +252,7 @@ module Doma::CLI
           return
         end
 
-        entries = SweepArgs.apply_sets(entries, set_in, set_ex)
+        entries = SweepArgs.apply_git_sets(entries, set_in, set_ex)
         hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
 
         if pick_mode
@@ -284,7 +293,7 @@ module Doma::CLI
       # Only suggest for literal (non-glob) tag names that aren't in
       # the catalog at all. An empty AND intersection between two
       # known tags is a legitimate result, not a typo.
-      if !tags.empty? && (hint = SweepArgs.miss_hint(tags, db.tag_names))
+      if !tags.empty? && (hint = SweepArgs.miss_hint(tags, db))
         Doma::Logger.detail(hint)
       end
       # First-run cue: an unfiltered, empty DB is almost always a
@@ -369,6 +378,27 @@ module Doma::CLI
       false
     end
 
+    private def each_pick_path(db, filter, pick_query, by, include_expired, first_only, &)
+      if !filter.query && !pick_query && SweepArgs.project_paths?(filter.includes, filter.excludes)
+        return db.each_path(filter.includes, filter.excludes, by, include_expired, first_only: first_only) { |path| yield path }
+      end
+
+      # Keep the distinction between an empty selector and a secondary
+      # --query that eliminated every candidate.
+      term = pick_query.try(&.unicode_normalize(:nfc).downcase)
+      candidates = matched = false
+      db.each_directory(filter.includes.first?, sort: by, include_expired: include_expired) do |entry|
+        next unless filter.matches?(entry)
+        candidates = true
+        next if term && !Doma::TUI::Query.contains?(entry, term)
+        matched = true
+        yield entry.path
+      end
+      if candidates && !matched
+        raise Doma::NotFoundError.new("no directories match '#{pick_query}'")
+      end
+    end
+
     # Narrow the filtered entries down to one path and print it to stdout.
     # Single-element output mode designed to compose with the shell
     # wrapper installed by `doma setup install` — `doma cd` runs this and
@@ -385,58 +415,39 @@ module Doma::CLI
     #   - N entries + no TTY → error (exit 4) unless `--first` / selector
     #                          `first` opts into the first in sort order
     private def run_pick(db : Doma::Database, entries : Array(Doma::Entry), pick_query : String?, pick_override : Doma::Settings::SelectorMode?, tags : Array(String), excludes : Array(String), query : String?)
-      if entries.empty?
-        raise Doma::NotFoundError.new(
-          empty_message(tags, query, excludes),
-          hint: pick_miss_hint(db, tags, query)
-        )
-      end
+      pick_miss!(db, tags, excludes, query) if entries.empty?
 
       if pick_query
         entries = Doma::TUI::Query.contains(entries, pick_query)
         raise Doma::NotFoundError.new("no directories match '#{pick_query}'") if entries.empty?
       end
 
-      if entries.size == 1
-        emit_choice(db, entries.first.path)
-        return
+      return emit_choice(db, entries.first.path) if entries.size == 1
+      mode = pick_override || Doma::Settings.current.selector
+      if mode.first? || (mode.auto? && !STDIN.tty?)
+        return emit_noninteractive(db, entries.first.path, entries.size, tags, mode.first?)
       end
-
-      effective = pick_override || Doma::Settings.current.selector
-      if effective == Doma::Settings::SelectorMode::Auto
-        # Without an explicit override, refuse to silently auto-pick from
-        # a non-interactive context: the README itself recommends
-        # `cd "$(doma list -t crystal --pick)"`, and silently choosing
-        # one of N matches there is a footgun (the script `cd`s into
-        # a directory the user didn't intend). The user can opt back
-        # into the previous behavior with `--first` or
-        # `doma config set selector first`.
-        if STDIN.tty?
-          effective = Doma::Settings::SelectorMode::Builtin
-        else
-          raise Doma::Error.new(
-            "ambiguous --pick (#{pick_context(tags)} matches #{entries.size} directories) " \
-            "and stdin is not a TTY",
-            exit_code: 4,
-            hint: "narrow the filter, or pass --first to take the most-recent match",
-          )
-        end
-      end
-
-      case effective
-      in Doma::Settings::SelectorMode::Builtin
-        result = TuiCommand.run_app(db, entries, picking: true)
-        raise Doma::Error.new("selection cancelled", 130) unless path = result.path
-        emit_choice(db, path)
-      in Doma::Settings::SelectorMode::First
-        emit_first(db, entries.first.path, entries.size, tags)
-      in Doma::Settings::SelectorMode::Auto
-        # Already resolved above; this branch satisfies exhaustiveness.
-        emit_choice(db, entries.first.path)
-      end
+      result = TuiCommand.run_app(db, entries, picking: true)
+      raise Doma::Error.new("selection cancelled", 130) unless path = result.path
+      emit_choice(db, path)
     end
 
-    private def emit_first(db : Doma::Database, path : String, count : Int32, tags : Array(String))
+    private def pick_miss!(db, tags, excludes, query) : NoReturn
+      raise Doma::NotFoundError.new(
+        empty_message(tags, query, excludes),
+        hint: pick_miss_hint(db, tags, query)
+      )
+    end
+
+    private def emit_noninteractive(db : Doma::Database, path : String, count : Int32, tags : Array(String), allow_first : Bool)
+      if count > 1 && !allow_first
+        raise Doma::Error.new(
+          "ambiguous --pick (#{pick_context(tags)} matches #{count} directories) " \
+          "and stdin is not a TTY",
+          exit_code: 4,
+          hint: "narrow the filter, or pass --first to take the most-recent match",
+        )
+      end
       if count > 1 && !Doma::Logger.quiet?
         Doma::Logger.warn(
           "#{pick_context(tags)} matches #{count} directories; picked the first in sort order. " \
@@ -479,7 +490,7 @@ module Doma::CLI
         end
         return "to register this path, run: doma add #{candidate}"
       end
-      SweepArgs.miss_hint(tags.empty? ? [candidate] : tags, db.tag_names)
+      SweepArgs.miss_hint(tags.empty? ? [candidate] : tags, db)
     end
 
     private def path_like?(input : String) : Bool
