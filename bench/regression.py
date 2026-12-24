@@ -60,6 +60,8 @@ def check(binary, home):
         "glob": (["run", "w*", "--dry-run", "--json", "--", "true"], b"{", count),
         "retry": (["list", "-t", "@failed", "-t", "work", "-0"], b"\0", 2),
         "grouped": (["list", "--by", "tag", "-0"], b"\0", count),
+        "filtered_groups": (["list", "--by", "tag", "-t", "work", "-0"], b"\0", count),
+        "checked_groups": (["list", "--by", "tag", "--check"], b"\n", count * 3 + 3),
         "pick": (["-q", "list", "--pick", "--first", "-t", "work"], b"\n", 1),
         "names": (["tags", "--names"], b"\n", 3),
     }

@@ -71,3 +71,41 @@ describe "Directory snapshots" do
     end
   end
 end
+
+describe "Compact removal targets" do
+  it "skips moved, replaced and recreated paths during permanent prune" do
+    with_temp_db do |db|
+      paths = %w[moved replaced recreated gone].map { |name| File.join(Doma::Config.home, name) }
+      paths.each { |path| db.add(path, ["work"], validate_path: false) }
+      db.dead_path_count.should eq(4)
+      stale = db.missing_targets
+      db.move_path(paths[0], "#{paths[0]}-new", validate_path: false)
+      db.remove_path(paths[1])
+      db.add(paths[1], ["new"], validate_path: false)
+      Dir.mkdir(paths[2])
+      removed = db.remove_permanently!(stale, missing_only: true)
+      removed.map(&.path).should eq([Doma::Validator.canonicalize(paths[3])])
+      db.dead_path_count.should eq(2)
+      db.directories.size.should eq(3)
+      db.tag_names.should eq(["new", "work"])
+    end
+  end
+
+  it "preserves argument order across batches and rolls back an incomplete delete" do
+    with_temp_db do |db|
+      paths = Array.new(1001) { |i| "/compact/#{i}" }
+      db.transaction do |cnn|
+        paths.each { |path| db.add_tx(cnn, path, ["work"], validate_path: false) }
+      end
+      db.removal_targets(paths + ["/compact/miss"]).should be_nil
+      targets = db.removal_targets(paths.reverse) || fail "missing targets"
+      targets.map(&.path).should eq(paths.reverse)
+      db.db.exec(<<-SQL)
+        CREATE TRIGGER block_last BEFORE DELETE ON directories WHEN OLD.basename = '0'
+        BEGIN SELECT RAISE(IGNORE); END
+        SQL
+      expect_raises(Doma::ConflictError) { db.remove_permanently!(targets, missing_only: false) }
+      db.totals.should eq({1001_i64, 1_i64})
+    end
+  end
+end

@@ -196,3 +196,18 @@ describe "rm/info fixes" do
     end
   end
 end
+
+describe "Bounded info search" do
+  it "counts all matches and shows only the first eight in path order" do
+    pending! "binary not built" unless File.exists?(FIX_BIN)
+    with_temp_db do |db|
+      12.times { |i| db.add("/bounded/#{i}", ["manyhits"], validate_path: false) }
+      result = doma(%w[info manyhits --json], Doma::Config.home)
+      result[:status].exit_code.should eq(2)
+      error = JSON.parse(result[:out])["error"].as_s
+      error.should contain("/bounded/10")
+      error.should_not contain("/bounded/9")
+      error.should end_with("... and 4 more")
+    end
+  end
+end
