@@ -69,12 +69,13 @@ module Doma::CLI
 
     private def run_gone(hard : Bool)
       Doma::Database.open do |db|
-        dead = db.dead_paths
+        dead = db.missing_targets
         removed = if hard
                     db.remove_selected!(dead, missing_only: true) { }
                   else
                     Doma::Trash.remove!(db, dead, missing_only: true)
                   end
+        return if Doma::Logger.quiet?
         if removed.empty?
           Doma::Logger.info "no missing paths to prune"
           return

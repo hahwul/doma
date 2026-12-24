@@ -95,6 +95,16 @@ class Doma::Database
   # needs just enough to recognize the same registration at that point.
   record RemovalTarget, id : Int64, path : String, short_id : String
 
+  def missing_targets : Array(RemovalTarget)
+    missing = [] of RemovalTarget
+    @db.query_each("SELECT path, id, short_id FROM directories") do |row|
+      path = row.read(String)
+      next unless missing_directory?(path)
+      missing << RemovalTarget.new(row.read(Int64), path, row.read(String))
+    end
+    missing
+  end
+
   def removal_target(path : String) : RemovalTarget?
     if pair = @db.query_one?("SELECT id, short_id FROM directories WHERE path = ?", path, as: {Int64, String})
       RemovalTarget.new(pair[0], path, pair[1])
