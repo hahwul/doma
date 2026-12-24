@@ -26,11 +26,23 @@ module Doma
       Entry.new(id, short_id, path, basename, live, created_at, last_used_at, future.empty? ? nil : future)
     end
 
+    # Stored paths and tags often already have the form used for
+    # substring matching. Keep Unicode normalization and full case
+    # mappings for everything outside lower-case ASCII.
+    def self.search_text(text : String) : String
+      text.each_byte do |byte|
+        if byte >= 128 || 'A'.ord <= byte <= 'Z'.ord
+          return text.unicode_normalize(:nfc).downcase
+        end
+      end
+      text
+    end
+
     # The caller normalizes the query once per search.
     def matches_query?(normalized : String) : Bool
-      path.unicode_normalize(:nfc).downcase.includes?(normalized) ||
-        basename.unicode_normalize(:nfc).downcase.includes?(normalized) ||
-        tags.any?(&.unicode_normalize(:nfc).downcase.includes?(normalized))
+      Entry.search_text(path).includes?(normalized) ||
+        Entry.search_text(basename).includes?(normalized) ||
+        tags.any? { |tag| Entry.search_text(tag).includes?(normalized) }
     end
   end
 end
