@@ -71,7 +71,7 @@ module Doma::CLI
       Doma::Database.open do |db|
         dead = db.missing_targets
         removed = if hard
-                    db.remove_selected!(dead, missing_only: true) { }
+                    db.remove_permanently!(dead, missing_only: true)
                   else
                     Doma::Trash.remove!(db, dead, missing_only: true)
                   end

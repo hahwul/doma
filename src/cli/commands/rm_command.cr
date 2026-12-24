@@ -72,7 +72,7 @@ module Doma::CLI
                         batch[abs]?
                       elsif candidate = db.removal_target(abs)
                         if hard
-                          db.remove_selected!([candidate], missing_only: false) { }.first?
+                          db.remove_permanently!([candidate], missing_only: false).first?
                         else
                           Doma::Trash.remove!(db, [candidate], prune: prune_trash).first?
                         end

@@ -111,6 +111,31 @@ class Doma::Database
     end
   end
 
+  # Permanent removal needs the same identity and disk rechecks as
+  # trash, but can skip all tag and deadline reads. Keep the original
+  # order and only retain a batch of current identities at a time.
+  def remove_permanently!(candidates : Array(RemovalTarget), *, missing_only : Bool) : Array(RemovalTarget)
+    selected = [] of RemovalTarget
+    return selected if candidates.empty?
+    transaction do |cnn|
+      Sql.each_batch(candidates) do |batch|
+        ids = batch.map(&.id)
+        current = {} of Int64 => RemovalTarget
+        cnn.query_each("SELECT id, path, short_id FROM directories WHERE id IN (#{Sql.placeholders_for(ids.size)})", args: ids) do |row|
+          id, path, short_id = row.read(Int64, String, String)
+          current[id] = RemovalTarget.new(id, path, short_id)
+        end
+        batch.each do |target|
+          next unless current[target.id]? == target
+          next if missing_only && !missing_directory?(target.path)
+          selected << target
+        end
+      end
+      delete_selected_tx(cnn, selected)
+    end
+    selected
+  end
+
   # Revalidate the identity under BEGIN IMMEDIATE. A concurrent move keeps
   # the id, and replacing a registration can reuse its path. Neither is the
   # row the caller selected. Never wait for the trash lock inside this block.
@@ -133,10 +158,14 @@ class Doma::Database
       end
       next if selected.empty?
       yield selected, cnn
-      count = remove_ids_tx(cnn, selected.map(&.id))
-      raise ConflictError.new("could not remove every selected directory") unless count == selected.size
+      delete_selected_tx(cnn, selected)
     end
     selected
+  end
+
+  private def delete_selected_tx(cnn, selected)
+    count = remove_ids_tx(cnn, selected.map(&.id))
+    raise ConflictError.new("could not remove every selected directory") unless count == selected.size
   end
 
   private def missing_directory?(path : String) : Bool
