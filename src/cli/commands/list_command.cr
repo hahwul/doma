@@ -148,7 +148,8 @@ module Doma::CLI
         filter = Filter.new(tag_in, tag_ex, query.try(&.unicode_normalize(:nfc).downcase))
         failed = SweepArgs::FailedFilter.new(set_in, set_ex)
         dynamic = !set_in.empty? || !set_ex.empty?
-        stream = !group_by_tag && !dynamic && !pick_mode
+        git_sets = {set_in, set_ex}.any? { |sets| sets.any? { |name| name != "@failed" } }
+        stream = !group_by_tag && !git_sets && !pick_mode
         sep = null_sep ? '\0' : '\n'
         written = false
         # A deterministic pick needs only the first path and, for its
@@ -178,7 +179,7 @@ module Doma::CLI
           return
         end
 
-        if paths_only && stream && !query && SweepArgs.literal_paths?(tag_in, tag_ex)
+        if paths_only && stream && !dynamic && !query && SweepArgs.literal_paths?(tag_in, tag_ex)
           db.each_path(tag_in, tag_ex, by, include_expired) do |path|
             STDOUT << path << sep
             written = true
@@ -191,7 +192,8 @@ module Doma::CLI
         if json_mode && stream
           JSON.build(STDOUT) do |json|
             json.array do
-              db.each_listing(tag_in.first?, by) do |row|
+              db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
+                next unless failed.matches?(row.path)
                 entry = include_expired ? row : row.active_at(now)
                 write_row(json, entry, check_existence) if filter.matches?(entry)
               end
@@ -214,8 +216,10 @@ module Doma::CLI
           next unless failed.matches?(row.path)
           entry = include_expired ? row : row.active_at(now)
           if count_hidden && (expired = row.tags.size - entry.tags.size) > 0
-            if dynamic
+            if dynamic && !stream
               hidden_by_id[row.id] = expired
+            elsif dynamic
+              hidden += expired if filter.matches?(entry)
             elsif filter.matches?(row)
               hidden += expired
             end
