@@ -130,8 +130,8 @@ module Doma::CLI
 
       targets = Doma::Database.open do |db|
         # A preview needs paths and the exact count, but no environment
-        # variables. Keep the full selector for globs and dynamic sets.
-        if dry_run && SweepArgs.literal_paths?(tags, excludes)
+        # variables. A single glob also has a path projection.
+        if dry_run && SweepArgs.project_paths?(tags, excludes)
           return preview_json(db, tags, excludes) if json_mode
           paths = [] of String
           db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) { |path| paths << path }

@@ -57,6 +57,9 @@ class Doma::Database
   # A single exact tag cannot duplicate paths. Join it directly to
   # avoid building a temporary ID set for this common pipeline.
   def each_path(tag : String?, sort : SortBy, include_expired : Bool, &)
+    if tag && TagGlob.pattern?(tag)
+      return each_glob_path(tag, sort, include_expired) { |path| yield path }
+    end
     scope = if tag
               expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
               "JOIN directory_tags dt ON dt.directory_id = d.id " \
@@ -65,6 +68,26 @@ class Doma::Database
               ""
             end
     @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}", args: tag ? [tag] : nil) do |row|
+      yield row.read(String)
+    end
+  end
+
+  # Read only matching associations, then enforce the slash rules
+  # SQLite GLOB lacks. Paths are unique and contiguous in both orders.
+  private def each_glob_path(tag : String, sort : SortBy, include_expired : Bool, &)
+    TagGlob.validate!(tag)
+    expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+    emitted = nil
+    @db.query_each(<<-SQL, tag) do |row|
+      SELECT d.id, t.name, d.path FROM directories d
+      JOIN directory_tags dt ON dt.directory_id = d.id
+      JOIN tags t ON t.id = dt.tag_id
+      WHERE t.name GLOB ?#{expiry}
+      #{order_clause(sort)}
+      SQL
+      id = row.read(Int64)
+      next if id == emitted || !TagGlob.match?(tag, row.read(String))
+      emitted = id
       yield row.read(String)
     end
   end

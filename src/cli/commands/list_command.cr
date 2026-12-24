@@ -156,7 +156,7 @@ module Doma::CLI
         # warning, the match count. Close the cursor before stamping usage.
         if pick_mode && !dynamic && !query && !pick_query &&
            (pick_override || Doma::Settings.current.selector) == Doma::Settings::SelectorMode::First &&
-           SweepArgs.literal_paths?(tag_in, tag_ex)
+           SweepArgs.project_paths?(tag_in, tag_ex)
           first = nil
           count = 0
           db.each_path(tag_in, tag_ex, by, include_expired) do |path|
@@ -179,7 +179,7 @@ module Doma::CLI
           return
         end
 
-        if paths_only && stream && !dynamic && !query && SweepArgs.literal_paths?(tag_in, tag_ex)
+        if paths_only && stream && !dynamic && !query && SweepArgs.project_paths?(tag_in, tag_ex)
           db.each_path(tag_in, tag_ex, by, include_expired) do |path|
             STDOUT << path << sep
             written = true

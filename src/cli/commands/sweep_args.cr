@@ -57,6 +57,11 @@ module Doma::CLI
         {includes, excludes}.all? { |tags| tags.none? { |t| t.starts_with?('@') || Doma::TagGlob.pattern?(t) } }
     end
 
+    def self.project_paths?(includes : Array(String), excludes : Array(String)) : Bool
+      return !includes.first.starts_with?('@') if includes.size == 1 && excludes.empty?
+      literal_paths?(includes, excludes)
+    end
+
     # File membership is cheap enough to check while reading each row.
     # Keep a single snapshot even when the last run is being rewritten.
     struct FailedFilter
