@@ -16,13 +16,22 @@ module Doma
     # already-lapsed TTL renders red instead of dim so it pops next to
     # active rows when --include-expired surfaces them.
     def render(tag : String, expires_at : Int64?, color : Bool) : String
-      base = color ? "##{tag}".colorize(:yellow).to_s : "##{tag}"
-      return base unless expires_at
+      String.build { |io| write(io, tag, expires_at, color) }
+    end
+
+    def write(io : IO, tag : String, expires_at : Int64?, color : Bool) : Nil
+      if color
+        io << "##{tag}".colorize(:yellow)
+      else
+        io << '#' << tag
+      end
+      return unless expires_at
       remaining = Doma::Duration.humanize_remaining(expires_at)
-      suffix = "~#{remaining}"
-      return "#{base}#{suffix}" unless color
-      tinted = remaining == "expired" ? suffix.colorize(:red) : suffix.colorize(:dark_gray)
-      "#{base}#{tinted}"
+      if color
+        io << "~#{remaining}".colorize(remaining == "expired" ? :red : :dark_gray)
+      else
+        io << '~' << remaining
+      end
     end
   end
 end

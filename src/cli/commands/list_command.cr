@@ -531,17 +531,22 @@ module Doma::CLI
     # Extracted so the grouped renderer can prefix each line with two
     # spaces of indent without duplicating the column logic.
     private def render_row(e : Doma::Entry, check_existence : Bool, color : Bool) : String
-      short_str = color ? e.short_id.colorize(:dark_gray).to_s : e.short_id
-      # Sanitize before colorizing. `--paths` / `--json` keep the raw path.
       shown = Doma::TUI::Text.sanitize(e.path)
-      path_str = color ? shown.colorize(:cyan).to_s : shown
-      ttl_map = e.expirations
-      tags_str = e.tags.join(' ') { |t| Doma::TagRenderer.render(t, ttl_map.try(&.[t]?), color) }
-      marker = ""
-      if check_existence && gone?(e.path)
-        marker = color ? " #{"[gone]".colorize(:red)}" : " [gone]"
+      String.build do |io|
+        if color
+          io << e.short_id.colorize(:dark_gray) << "  " << shown.colorize(:cyan)
+        else
+          io << e.short_id << "  " << shown
+        end
+        io << '\t'
+        e.tags.each_with_index do |tag, index|
+          io << ' ' unless index.zero?
+          Doma::TagRenderer.write(io, tag, e.expirations.try(&.[tag]?), color)
+        end
+        if check_existence && gone?(e.path)
+          io << ' ' << (color ? "[gone]".colorize(:red) : "[gone]")
+        end
       end
-      "#{short_str}  #{path_str}\t#{tags_str}#{marker}"
     end
 
     private def write_row(json : JSON::Builder, entry : Doma::Entry, check_existence : Bool)
