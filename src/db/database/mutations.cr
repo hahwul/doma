@@ -158,8 +158,12 @@ class Doma::Database
         next if deleted.zero?
         report << batch.first if report && batch.size == 1
         result = RemoveTagsResult::Removed
+        # Only names in this batch can have lost their final binding.
+        cnn.exec(<<-SQL, args: batch)
+          DELETE FROM tags WHERE name IN (#{placeholders})
+          AND NOT EXISTS (SELECT 1 FROM directory_tags WHERE tag_id = tags.id)
+          SQL
       end
-      cleanup_orphans_tx(cnn) if result.removed?
     end
     result
   end
