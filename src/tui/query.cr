@@ -84,9 +84,17 @@ module Doma
         # NFC both sides: macOS paths come back decomposed (NFD), typed
         # queries composed, and the two never compare equal otherwise.
         q = query.unicode_normalize(:nfc).downcase
-        entries.select do |e|
-          e.path.unicode_normalize(:nfc).downcase.includes?(q) ||
-            e.tags.map { |t| "##{t}" }.join(' ').unicode_normalize(:nfc).downcase.includes?(q)
+        entries.select { |entry| contains?(entry, q) }
+      end
+
+      # A query can span the separator between displayed tags. Only
+      # build that display string when a space or '#' could matter.
+      def contains?(entry : Entry, normalized : String) : Bool
+        return true if entry.path.unicode_normalize(:nfc).downcase.includes?(normalized)
+        if normalized.includes?(' ') || normalized.includes?('#')
+          entry.tags.join(' ') { |t| "##{t}" }.unicode_normalize(:nfc).downcase.includes?(normalized)
+        else
+          entry.tags.any?(&.unicode_normalize(:nfc).downcase.includes?(normalized))
         end
       end
 
