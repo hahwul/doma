@@ -158,9 +158,13 @@ module Doma
     end
 
     private def self.backfill_short_ids(cnn : DB::Connection)
-      ids = cnn.query_all("SELECT id FROM directories WHERE short_id IS NULL", as: Int64)
-      ids.each do |id|
-        cnn.exec("UPDATE directories SET short_id = ? WHERE id = ?", generate_short_id(cnn), id)
+      # Each update removes one row from the indexed NULL range.
+      loop do
+        ids = cnn.query_all("SELECT id FROM directories WHERE short_id IS NULL LIMIT 512", as: Int64)
+        break if ids.empty?
+        ids.each do |id|
+          cnn.exec("UPDATE directories SET short_id = ? WHERE id = ?", generate_short_id(cnn), id)
+        end
       end
     end
 
