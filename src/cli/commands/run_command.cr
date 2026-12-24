@@ -49,15 +49,17 @@ module Doma::CLI
       jobs : Int32? = nil
       flag_tags = [] of String
       branch : String? = nil
+      any_tags = Set(String).new
       excludes = [] of String
       positional_tags = [] of String
       cmd_args = [] of String
 
       parser = OptionParser.new do |p|
-        p.banner = "Usage: doma run (<tag> | -t TAG)... [-x TAG]... [--branch NAME] [--fail-fast] [--parallel [--jobs N]] [--no-header] [--dry-run] [--json] -- <cmd> [args...]"
+        p.banner = "Usage: doma run (<tag> | -t TAG | --any-tag TAGS)... [-x TAG]... [--branch NAME] [--fail-fast] [--parallel [--jobs N]] [--no-header] [--dry-run] [--json] -- <cmd> [args...]"
         p.on("-t TAG", "--tag=TAG", "Tag selector (repeatable or comma-separated; AND with the positional tag)") do |t|
           flag_tags.concat(Doma::Validator.split_tag_flag!(t))
         end
+        SweepArgs.any_tag_option(p, any_tags)
         p.on("--branch NAME", "Only Git worktrees currently on this exact branch") do |name|
           branch = SweepArgs.branch!(name, branch)
         end
@@ -78,8 +80,8 @@ module Doma::CLI
           STDOUT.puts "Runs <cmd> in every directory tagged with <tag>. Pass one"
           STDOUT.puts "tag positionally (`run work -- cmd`) and AND more with -t"
           STDOUT.puts "(`run work -t api -- cmd`); -x drops directories carrying"
-          STDOUT.puts "a tag (`run work -x archived -- cmd`). Globs (`*`, `?`)"
-          STDOUT.puts "work everywhere."
+          STDOUT.puts "a tag (`run work -x archived -- cmd`). Use --any-tag api,web"
+          STDOUT.puts "for either literal tag. Globs work on positional tags, -t and -x."
           STDOUT.puts ""
           STDOUT.puts "--json captures each child's stdout/stderr instead of"
           STDOUT.puts "streaming them, and emits one row per directory:"
@@ -123,40 +125,40 @@ module Doma::CLI
         raise Doma::ValidationError.new("command is required after '--'") if had_separator
         raise Doma::ValidationError.new(
           "no command to run — commands go after a '--' separator",
-          hint: missing_separator_hint(tag_first, flag_tags, excludes, positional_tags, branch)
+          hint: missing_separator_hint(tag_first, flag_tags, excludes, any_tags, positional_tags, branch)
         )
       end
 
       tags = SweepArgs.tags!("run", flag_tags, positional_tags)
       # Exclusions alone would sweep everything else — too broad to fire
       # by accident, so an include tag stays mandatory.
-      raise Doma::ValidationError.new("tag is required") if tags.empty?
+      raise Doma::ValidationError.new("tag is required") if tags.empty? && any_tags.empty?
 
       targets = Doma::Database.open do |db|
         # A preview needs paths and the exact count, but no environment
         # variables. A single glob also has a path projection.
         if dry_run && !branch && tags.none?(&.starts_with?('@')) && excludes.none?(&.starts_with?('@'))
           (tags + excludes).each { |pattern| Doma::TagGlob.validate!(pattern) }
-          return preview_json(db, tags, excludes) if json_mode
+          return preview_json(db, tags, excludes, any_tags) if json_mode
           paths = [] of String
           quiet = Doma::Logger.quiet?
           matched = false
-          each_preview_path(db, tags, excludes) do |path|
+          each_preview_path(db, tags, excludes, any_tags) do |path|
             matched = true
             quiet ? puts(path) : paths << path
           end
-          no_targets!(db, tags, excludes) unless matched
+          no_targets!(db, tags, excludes, any_tags) unless matched
           return if quiet
-          return preview(paths, tags, excludes, cmd_args, json_mode)
+          return preview(paths, tags, excludes, any_tags, cmd_args, json_mode)
         end
-        matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs, branch: branch)
+        matches = SweepArgs.select(db, tags, excludes, Doma::Database::SortBy::Path, jobs, branch: branch, any_tags: any_tags)
         if matches.empty? && branch
           raise Doma::NotFoundError.new("no matching directories on branch '#{branch}'", hint: SweepArgs.miss_hint(tags, db))
         end
-        no_targets!(db, tags, excludes) if matches.empty?
+        no_targets!(db, tags, excludes, any_tags) if matches.empty?
         matches
       end
-      return preview(targets.map(&.path), tags, excludes, cmd_args, json_mode) if dry_run
+      return preview(targets.map(&.path), tags, excludes, any_tags, cmd_args, json_mode) if dry_run
 
       cmd = cmd_args.first
       cmd_rest = cmd_args[1..]
@@ -251,40 +253,40 @@ module Doma::CLI
       exit(failed.empty? ? 0 : 1)
     end
 
-    private def no_targets!(db : Doma::Database, tags : Array(String), excludes : Array(String)) : NoReturn
+    private def no_targets!(db : Doma::Database, tags : Array(String), excludes : Array(String), any_tags : Set(String)) : NoReturn
       raise Doma::NotFoundError.new(
-        "no directories tagged #{SweepArgs.phrase(tags, excludes)}",
+        "no directories tagged #{SweepArgs.phrase(tags, excludes, any_tags)}",
         hint: SweepArgs.miss_hint(tags, db)
       )
     end
 
-    private def each_preview_path(db : Doma::Database, tags : Array(String), excludes : Array(String), &)
-      if SweepArgs.project_paths?(tags, excludes)
-        db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) { |path| yield path }
+    private def each_preview_path(db : Doma::Database, tags : Array(String), excludes : Array(String), any_tags : Set(String), &)
+      if SweepArgs.project_paths?(tags, excludes, any_tags)
+        db.each_path(tags, excludes, Doma::Database::SortBy::Path, false, any_tags: any_tags) { |path| yield path }
       else
         db.each_directory(tags.first?) do |entry|
-          yield entry.path if Doma::TagGlob.satisfy?(entry.tags, tags, excludes)
+          yield entry.path if Doma::TagGlob.satisfy?(entry.tags, tags, excludes, any_tags)
         end
       end
     end
 
     # Delay the opening bracket until a match exists. A miss must still
     # leave stdout empty and report the normal selector error.
-    private def preview_json(db : Doma::Database, tags : Array(String), excludes : Array(String))
+    private def preview_json(db : Doma::Database, tags : Array(String), excludes : Array(String), any_tags : Set(String))
       JSON.build(STDOUT) do |json|
         started = false
-        each_preview_path(db, tags, excludes) do |path|
+        each_preview_path(db, tags, excludes, any_tags) do |path|
           json.start_array unless started
           started = true
           {path: path, dry_run: true}.to_json(json)
         end
-        no_targets!(db, tags, excludes) unless started
+        no_targets!(db, tags, excludes, any_tags) unless started
         json.end_array
       end
       puts
     end
 
-    private def preview(paths : Array(String), tags : Array(String), excludes : Array(String), cmd_args : Array(String), json_mode : Bool)
+    private def preview(paths : Array(String), tags : Array(String), excludes : Array(String), any_tags : Set(String), cmd_args : Array(String), json_mode : Bool)
       if json_mode
         # Preview rows carry no exit code — nothing ran. `dry_run` is
         # always present (in both modes) so a consumer can tell a
@@ -300,7 +302,7 @@ module Doma::CLI
       # Suppressed under -q, which asks for just the machine-readable set.
       unless Doma::Logger.quiet?
         noun = paths.size == 1 ? "directory" : "directories"
-        STDERR.puts "[dry-run] would run `#{Process.quote(cmd_args)}` in #{paths.size} #{noun} tagged #{SweepArgs.phrase(tags, excludes)}"
+        STDERR.puts "[dry-run] would run `#{Process.quote(cmd_args)}` in #{paths.size} #{noun} tagged #{SweepArgs.phrase(tags, excludes, any_tags)}"
       end
       paths.each { |path| puts path }
     end
@@ -331,7 +333,7 @@ module Doma::CLI
       end
     end
 
-    # True when a positional comes before the first -t/--tag token.
+    # True when a positional comes before the first -t/--tag or --any-tag.
     # Skips option values so `run -t git git pull` (value == command) and
     # `run --jobs 4 t -t t2 cmd` (value looks positional) read right.
     private def positional_before_tag_flag?(args : Array(String)) : Bool
@@ -343,10 +345,10 @@ module Doma::CLI
           next
         end
         case a
-        when "-t", "--tag"                           then return false
+        when "-t", "--tag", "--any-tag"              then return false
         when "-x", "--exclude", "--jobs", "--branch" then skip = true
         else
-          return false if a.starts_with?("-t") || a.starts_with?("--tag=")
+          return false if a.starts_with?("-t") || a.starts_with?("--tag=") || a.starts_with?("--any-tag=")
           return true unless a.starts_with?('-')
         end
       end
@@ -355,21 +357,22 @@ module Doma::CLI
 
     # Builds a "did you mean" line for the no-`--` mistake by
     # reconstructing the user's likely intent. The first positional is the
-    # tag when there's no `-t`, or when it was typed first (`run work -t
+    # tag when it precedes the first positive selector (`run work -t
     # api cmd`); otherwise every positional is the command (`run -t api
-    # cmd`). Every -t and -x is carried over so the suggestion never
+    # cmd`). Every filter is carried over so the suggestion never
     # widens the target set. Falls back to the generic form when there
     # isn't enough to reconstruct.
-    private def missing_separator_hint(tag_first : Bool, flag_tags : Array(String), excludes : Array(String), positional_tags : Array(String), branch : String?) : String
+    private def missing_separator_hint(tag_first : Bool, flag_tags : Array(String), excludes : Array(String), any_tags : Set(String), positional_tags : Array(String), branch : String?) : String
       tag = nil
       cmd = positional_tags
-      if positional_tags.size >= 2 && (flag_tags.empty? || tag_first)
+      if positional_tags.size >= 2 && tag_first
         tag = positional_tags.first
         cmd = positional_tags[1..]
       end
-      return "usage: doma run <tag> -- <cmd>" if cmd.empty? || (tag.nil? && flag_tags.empty?)
+      return "usage: doma run <tag> -- <cmd>" if cmd.empty? || (tag.nil? && flag_tags.empty? && any_tags.empty?)
       parts = tag ? [tag] : [] of String
       flag_tags.each { |t| parts << "-t" << t }
+      parts << "--any-tag" << any_tags.join(',') unless any_tags.empty?
       excludes.each { |t| parts << "-x" << t }
       parts << "--branch" << branch if branch
       "did you mean: doma run #{Process.quote(parts)} -- #{Process.quote(cmd)}"

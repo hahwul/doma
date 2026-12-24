@@ -55,8 +55,9 @@ module Doma
     # True when `tags` has a match for every include pattern and none for
     # any exclude pattern — the gate behind `-t`/`-x` and the TUI's
     # `tag:` / `-tag:` tokens.
-    def satisfy?(tags : Array(String), includes : Array(String), excludes : Array(String)) : Bool
-      includes.all? { |pattern| matches_any?(pattern, tags) } &&
+    def satisfy?(tags : Array(String), includes : Array(String), excludes : Array(String), any_tags : Set(String)? = nil) : Bool
+      (!any_tags || any_tags.empty? || tags.any? { |tag| any_tags.includes?(tag) }) &&
+        includes.all? { |pattern| matches_any?(pattern, tags) } &&
         excludes.none? { |pattern| matches_any?(pattern, tags) }
     end
 

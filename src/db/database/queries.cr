@@ -102,8 +102,8 @@ class Doma::Database
 
   # A grouped path appears exactly once under its earliest visible tag.
   # Keep untagged and fully expired paths in the final group.
-  def each_grouped_path(include_expired : Bool, includes = [] of String, excludes = [] of String, &)
-    scope, args = literal_scope(includes, excludes, include_expired)
+  def each_grouped_path(include_expired : Bool, includes = [] of String, excludes = [] of String, *, any_tags = Set(String).new, &)
+    scope, args = literal_scope(includes, excludes, include_expired, any_tags)
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
     @db.query_each(<<-SQL, args: args) do |row|
       SELECT d.path FROM directories d
@@ -120,19 +120,19 @@ class Doma::Database
   # The directory/tag pair is unique, so matching N distinct includes
   # requires N live associations. Exclusions reject any match. The
   # non-null directory_id makes NOT IN safe even for untagged paths.
-  def each_path(includes : Array(String), excludes : Array(String), sort : SortBy, include_expired : Bool, *, first_only : Bool = false, &)
-    if excludes.empty? && includes.size <= 1
+  def each_path(includes : Array(String), excludes : Array(String), sort : SortBy, include_expired : Bool, *, first_only : Bool = false, any_tags = Set(String).new, &)
+    if any_tags.empty? && excludes.empty? && includes.size <= 1
       return each_path(includes.first?, sort, include_expired, first_only: first_only) { |path| yield path }
     end
 
-    scope, args = literal_scope(includes, excludes, include_expired)
+    scope, args = literal_scope(includes, excludes, include_expired, any_tags)
     limit = first_only ? " LIMIT 1" : ""
     @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}#{limit}", args: args) do |row|
       yield row.read(String)
     end
   end
 
-  private def literal_scope(includes, excludes, include_expired)
+  private def literal_scope(includes, excludes, include_expired, any_tags)
     tags = includes.uniq
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
     predicates = [] of String
@@ -145,8 +145,14 @@ class Doma::Database
       predicates << "d.id NOT IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
                     "WHERE t.name IN (#{Sql.placeholders_for(excludes.size)})#{expiry})"
     end
+    args = tags + excludes
+    unless any_tags.empty?
+      predicates << "d.id IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
+                    "WHERE t.name IN (#{Sql.placeholders_for(any_tags.size)})#{expiry})"
+      args.concat(any_tags)
+    end
     scope = predicates.empty? ? "" : "WHERE #{predicates.join(" AND ")}"
-    {scope, tags + excludes}
+    {scope, args}
   end
 
   # Include lapsed tags so the caller can derive both the visible rows and

@@ -88,7 +88,7 @@ module Doma::CLI
       CmdSpec.new("rename", "Rename or merge a tag",
         [] of String),
       CmdSpec.new("list", "List/search directories",
-        %w[-t --tag -x --exclude --branch --by --check --include-expired --json --paths -0 --print0 --pick --query --first --builtin -h --help]),
+        %w[-t --tag --any-tag -x --exclude --branch --by --check --include-expired --json --paths -0 --print0 --pick --query --first --builtin -h --help]),
       CmdSpec.new("tui", "Fuzzy-find directories interactively",
         %w[-t --tag --query -h --help]),
       CmdSpec.new("info", "Show one entry's details (default: cwd)",
@@ -98,9 +98,9 @@ module Doma::CLI
       CmdSpec.new("stats", "Top tags and recent paths",
         %w[--top --recent --used --group-by-prefix --json -h --help]),
       CmdSpec.new("status", "Git status across tagged repos",
-        %w[-t --tag -x --exclude --branch --dirty --jobs --json -h --help]),
+        %w[-t --tag --any-tag -x --exclude --branch --dirty --jobs --json -h --help]),
       CmdSpec.new("run", "Run a command in every tagged directory",
-        %w[-t --tag -x --exclude --branch --fail-fast --parallel --jobs --no-header -n --dry-run --json -h --help]),
+        %w[-t --tag --any-tag -x --exclude --branch --fail-fast --parallel --jobs --no-header -n --dry-run --json -h --help]),
       CmdSpec.new("export", "Dump the database",
         %w[--json --yaml --portable -o --output -h --help]),
       CmdSpec.new("import", "Load a snapshot",
@@ -260,6 +260,12 @@ module Doma::CLI
 
           # Flags that take a tag argument across multiple commands.
           case "$prev" in
+            --any-tag)
+              local prefix="${cur%"${cur##*,}"}"
+              COMPREPLY=( $(compgen -P "$prefix" -W "$(command doma tags --names 2>/dev/null)" -- "${cur##*,}") )
+              __doma_ltrim
+              return
+              ;;
             -t|--tag|-x|--exclude)
               __doma_reply "$(__doma_tag_words "$cmd")"
               return
@@ -434,6 +440,12 @@ module Doma::CLI
 
           # Flag-value completion across commands.
           case $words[CURRENT-1] in
+            --any-tag)
+              compset -P '*,'
+              tags=("${(@f)$(command doma tags --names 2>/dev/null)}")
+              _wanted tags expl 'doma tag' compadd -a tags
+              return
+              ;;
             -t|--tag|-x|--exclude) _doma_tags; return ;;
             --by)     _values 'sort key' #{BY_VALUES.join(' ')}; return ;;
             --ttl)    _values 'duration' #{TTL_VALUES.join(' ')}; return ;;
@@ -562,6 +574,7 @@ module Doma::CLI
       lines << ""
 
       # -t/--tag value completion, only where the command takes it.
+      lines << "complete -c doma -n '__fish_seen_subcommand_from #{cmds_with_flag("--any-tag")}' -l any-tag -x -a '(command doma tags --names 2>/dev/null)' -d 'any literal tag'"
       lines << "complete -c doma -n '__fish_seen_subcommand_from #{cmds_with_flag("--tag")}' -s t -l tag -x -a '(command doma tags --names 2>/dev/null)' -d 'tag'"
       lines << "complete -c doma -n '__fish_seen_subcommand_from #{SET_CMDS.join(' ')}' -s x -l exclude -x -a '(command doma tags --names 2>/dev/null)' -d 'exclude tag'"
       # `@sets` next to tags wherever the selector takes them.

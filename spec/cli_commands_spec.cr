@@ -1860,13 +1860,15 @@ describe "doma setup completion" do
       t "doma status -t lang:c"
       t "doma run "
       t "doma add -t @"
+      t "doma list --any-tag @"
+      t "doma status --any-tag api,l"
       SH
     with_home do |home|
       run(["add", "/tmp", "-t", "lang:crystal"], {"DOMA_HOME" => home})
       buf = IO::Memory.new
       Process.run("bash", ["-c", driver], output: buf, error: Process::Redirect::Close,
         env: {"DOMA_HOME" => home, "PATH" => "#{File.dirname(File.expand_path(DOMA_BIN))}:#{ENV["PATH"]}"})
-      buf.to_s.lines.should eq(["failed", "crystal", "lang:crystal @failed @dirty @ahead @behind @unreleased", ""])
+      buf.to_s.lines.should eq(["failed", "crystal", "lang:crystal @failed @dirty @ahead @behind @unreleased", "", "", "api,lang:crystal"])
     end
   end
 
@@ -2945,6 +2947,48 @@ describe "doma @sets" do
       r[:status].exit_code.should eq(2)
       r[:err].should contain("unknown set '@nope'")
       r[:err].should contain("@failed")
+    end
+  end
+end
+
+describe "doma --any-tag" do
+  it "selects both sides of the union exactly once for list, status, previews and execution" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      env = {"DOMA_HOME" => home}
+      paths = %w[a b c d e].map { |name| File.join(Doma::Validator.canonicalize(home), name) }
+      paths.zip(["rust", "web", "rust,web", "other", "rust,archived"]).each do |path, tags|
+        Dir.mkdir(path)
+        run(["add", path, "-t", tags], env)[:status].success?.should be_true
+      end
+      commands = [%w[list], %w[run --dry-run], %w[run]]
+      commands << %w[status] if Process.find_executable("git")
+      commands.each do |cmd|
+        args = cmd + ["--any-tag=rust,web", "-x", "archived", "--json"]
+        args.concat(%w[-- pwd]) if cmd.first == "run"
+        result = run(args, env)
+        result[:status].success?.should be_true
+        JSON.parse(result[:out]).as_a.map(&.["path"].as_s).should eq(paths.first(3))
+      end
+      miss = run(["run", "--any-tag", "missing,absent", "--dry-run", "--json", "--", "true"], env)
+      miss[:status].exit_code.should eq(3)
+      miss[:out].should be_empty
+      miss[:err].should contain("('missing' OR 'absent')")
+      hint = run(["run", "work", "--any-tag", "web,rust", "-x", "archived", "echo", "hi"], env)
+      hint[:err].should contain("doma run work --any-tag web,rust -x archived -- echo hi")
+    end
+  end
+
+  it "rejects empty, nonliteral and repeated groups before selecting paths" do
+    pending! "binary not built" unless File.exists?(DOMA_BIN)
+    with_home do |home|
+      [["list", "--any-tag", ","], ["status", "--any-tag", "@dirty,api"], ["run", "--any-tag", "web,*", "--", "true"],
+       %w[run --any-tag web --any-tag api -- true]].each do |args|
+        result = run(args, {"DOMA_HOME" => home})
+        result[:status].exit_code.should eq(2)
+        result[:err].should contain("--any-tag")
+        result[:out].should be_empty
+      end
     end
   end
 end
