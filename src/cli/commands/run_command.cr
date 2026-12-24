@@ -131,12 +131,13 @@ module Doma::CLI
       targets = Doma::Database.open do |db|
         # A preview needs paths and the exact count, but no environment
         # variables. A single glob also has a path projection.
-        if dry_run && SweepArgs.project_paths?(tags, excludes)
+        if dry_run && {tags, excludes}.all? { |names| names.none?(&.starts_with?('@')) }
+          (tags + excludes).each { |pattern| Doma::TagGlob.validate!(pattern) }
           return preview_json(db, tags, excludes) if json_mode
           paths = [] of String
           quiet = Doma::Logger.quiet?
           matched = false
-          db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) do |path|
+          each_preview_path(db, tags, excludes) do |path|
             matched = true
             quiet ? puts(path) : paths << path
           end
@@ -250,12 +251,22 @@ module Doma::CLI
       )
     end
 
+    private def each_preview_path(db : Doma::Database, tags : Array(String), excludes : Array(String), &)
+      if SweepArgs.project_paths?(tags, excludes)
+        db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) { |path| yield path }
+      else
+        db.each_directory(tags.first?) do |entry|
+          yield entry.path if Doma::TagGlob.satisfy?(entry.tags, tags, excludes)
+        end
+      end
+    end
+
     # Delay the opening bracket until a match exists. A miss must still
     # leave stdout empty and report the normal selector error.
     private def preview_json(db : Doma::Database, tags : Array(String), excludes : Array(String))
       JSON.build(STDOUT) do |json|
         started = false
-        db.each_path(tags, excludes, Doma::Database::SortBy::Path, false) do |path|
+        each_preview_path(db, tags, excludes) do |path|
           json.start_array unless started
           started = true
           {path: path, dry_run: true}.to_json(json)
