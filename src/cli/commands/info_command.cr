@@ -214,19 +214,24 @@ module Doma::CLI
     # is unambiguous). No matches → return nil so the caller falls
     # through to the existing not-registered + trash hint flow.
     private def resolve_by_search(db : Doma::Database, query : String) : Doma::Entry?
-      hits = db.search(query)
-      return if hits.empty?
+      hits = [] of Doma::Entry
+      count = 0
+      db.each_search_match(query) do |entry|
+        count += 1
+        hits << entry if hits.size < 8
+      end
+      return if count.zero?
 
-      if hits.size == 1
+      if count == 1
         return db.find_entry(hits.first.path)
       end
 
       shown = Doma::TUI::Text.sanitize(query)
-      rows = hits.first(8).map do |e|
+      rows = hits.map do |e|
         tag_str = e.tags.empty? ? "" : "\t##{e.tags.join(" #")}"
         "  #{e.short_id}  #{Doma::TUI::Text.sanitize(e.path)}#{tag_str}"
       end
-      rows << "  ... and #{hits.size - 8} more" if hits.size > 8
+      rows << "  ... and #{count - hits.size} more" if count > hits.size
       raise Doma::ValidationError.new(
         "multiple matches for '#{shown}':",
         "pick one with `doma info <short_id>` or narrow with `doma list #{shown}`",
@@ -235,22 +240,20 @@ module Doma::CLI
     end
 
     private def render_json(info : Doma::Entry, ttl_map : Hash(String, Int64), exists : Bool)
-      payload = {
-        # Always present, in both the hit and miss shapes, so a consumer
-        # branches on one key instead of probing for `short_id`.
-        "found"        => true,
-        "short_id"     => info.short_id,
-        "path"         => info.path,
-        "basename"     => info.basename,
-        "tags"         => info.tags,
-        "created_at"   => info.created_at,
-        "last_used_at" => info.last_used_at,
-        "exists"       => exists,
-      } of String => String | Bool | Int64 | Array(String) | Hash(String, Int64)
-      unless ttl_map.empty?
-        payload["expirations"] = ttl_map
+      JSON.build(STDOUT) do |json|
+        json.object do
+          json.field "found", true
+          json.field "short_id", info.short_id
+          json.field "path", info.path
+          json.field "basename", info.basename
+          json.field "tags", info.tags
+          json.field "created_at", info.created_at
+          json.field "last_used_at", info.last_used_at
+          json.field "exists", exists
+          json.field "expirations", ttl_map unless ttl_map.empty?
+        end
       end
-      puts payload.to_json
+      puts
     end
 
     private def render_text(info : Doma::Entry, ttl_map : Hash(String, Int64), exists : Bool, raw : String)

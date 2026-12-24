@@ -102,12 +102,14 @@ class Doma::Database
 
   # A grouped path appears exactly once under its earliest visible tag.
   # Keep untagged and fully expired paths in the final group.
-  def each_grouped_path(include_expired : Bool, &)
+  def each_grouped_path(include_expired : Bool, includes = [] of String, excludes = [] of String, &)
+    scope, args = literal_scope(includes, excludes, include_expired)
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
-    @db.query_each(<<-SQL) do |row|
+    @db.query_each(<<-SQL, args: args) do |row|
       SELECT d.path FROM directories d
       LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry}
       LEFT JOIN tags t ON t.id = dt.tag_id
+      #{scope}
       GROUP BY d.id
       ORDER BY MIN(t.name) IS NULL, MIN(t.name), d.path
       SQL
@@ -123,6 +125,14 @@ class Doma::Database
       return each_path(includes.first?, sort, include_expired, first_only: first_only) { |path| yield path }
     end
 
+    scope, args = literal_scope(includes, excludes, include_expired)
+    limit = first_only ? " LIMIT 1" : ""
+    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}#{limit}", args: args) do |row|
+      yield row.read(String)
+    end
+  end
+
+  private def literal_scope(includes, excludes, include_expired)
     tags = includes.uniq
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
     predicates = [] of String
@@ -136,29 +146,32 @@ class Doma::Database
                     "WHERE t.name IN (#{Sql.placeholders_for(excludes.size)})#{expiry})"
     end
     scope = predicates.empty? ? "" : "WHERE #{predicates.join(" AND ")}"
-    limit = first_only ? " LIMIT 1" : ""
-    @db.query_each("SELECT d.path FROM directories d #{scope} #{order_clause(sort)}#{limit}", args: tags + excludes) do |row|
-      yield row.read(String)
-    end
+    {scope, tags + excludes}
   end
 
   # Include lapsed tags so the caller can derive both the visible rows and
   # the expiry footer from the same snapshot. IN prevents duplicate rows
   # when a glob matches more than one tag on the same directory.
-  def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, &)
+  def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, active_at : Int64? = nil, &)
+    # Leave a bind for the cutoff even with a full retry set.
     scope, args = directory_scope(tag, true, paths)
-    each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry }
+    if active_at && args.size == Sql::MAX_BINDS
+      return each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry.active_at(active_at) }
+    end
+    each_tagged_entry(@db, scope, args, order_clause(sort), active_at) { |entry| yield entry }
   end
 
   # Read the directory columns just once per group. The two LEFT JOINs
   # preserve untagged paths. The same reader runs inside the deletion
   # transaction to capture the exact tags and TTLs sent to the trash.
-  private def each_tagged_entry(source, scope, args, order, &)
+  private def each_tagged_entry(source, scope, args, order, active_at : Int64? = nil, &)
     current = nil
-    source.query_each(<<-SQL, args: args) do |row|
+    expiry_filter = active_at ? " AND (dt.expires_at IS NULL OR dt.expires_at > ?)" : ""
+    bindings = active_at ? [active_at] + args : args
+    source.query_each(<<-SQL, args: bindings) do |row|
       SELECT d.id, t.name, dt.expires_at, d.short_id, d.path, d.basename, d.created_at, d.last_used_at
       FROM directories d
-      LEFT JOIN directory_tags dt ON dt.directory_id = d.id
+      LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry_filter}
       LEFT JOIN tags t ON t.id = dt.tag_id
       #{scope}
       #{order}, t.name
@@ -282,16 +295,15 @@ class Doma::Database
 
   # Full entries for callers that also need the active tags.
   def directories_by_short_id_prefix(prefix : String) : Array(Entry)
-    pattern = "#{prefix}%"
-    rows = @db.query_all(
-      <<-SQL, pattern, as: ENTRY_ROW
-        SELECT #{ENTRY_COLUMNS}, #{TAGS_GROUP_CONCAT_ACTIVE}
-        FROM directories d
-        WHERE d.short_id LIKE ? ESCAPE '\\'
-        ORDER BY d.short_id
-        SQL
-    )
-    rows.map { |row| build_entry(row) }
+    # Preserve LIKE for legacy mixed-case IDs and escaped prefixes.
+    @db.query_all(<<-SQL, "#{prefix}%") do |row|
+      SELECT #{ENTRY_COLUMNS}, #{TAGS_GROUP_CONCAT_ACTIVE}
+      FROM directories d
+      WHERE d.short_id LIKE ? ESCAPE '\\'
+      ORDER BY d.short_id
+      SQL
+      build_entry(row.read(*ENTRY_ROW))
+    end
   end
 
   # Count lapsed associations, optionally scoped to the given directories.
@@ -324,12 +336,16 @@ class Doma::Database
   # unless `include_expired` — so `-t TAG --include-expired <query>`
   # honors the flag end-to-end.
   def search(query : String, *, tag : String? = nil, sort : SortBy = SortBy::Path, include_expired : Bool = false) : Array(Entry)
-    q = query.unicode_normalize(:nfc).downcase
     matches = [] of Entry
-    each_directory(tag, sort: sort, include_expired: include_expired) do |entry|
-      matches << entry if entry.matches_query?(q)
-    end
+    each_search_match(query, tag: tag, sort: sort, include_expired: include_expired) { |entry| matches << entry }
     matches
+  end
+
+  def each_search_match(query : String, *, tag : String? = nil, sort : SortBy = SortBy::Path, include_expired : Bool = false, &)
+    term = Entry.search_text(query)
+    each_directory(tag, sort: sort, include_expired: include_expired) do |entry|
+      yield entry if entry.matches_query?(term)
+    end
   end
 
   # Include lapsed deadlines when inspecting or trashing a directory.
@@ -365,14 +381,17 @@ class Doma::Database
     recent : Array(NamedTuple(path: String, created_at: Int64)),
     most_used : Array(NamedTuple(path: String, last_used_at: Int64))
 
+  # Keep both totals on the same snapshot. Only tags with a live
+  # association contribute to the headline count.
+  def totals : {Int64, Int64}
+    @db.query_one(
+      "SELECT (SELECT COUNT(*) FROM directories), (SELECT COUNT(*) FROM tags t WHERE #{ACTIVE_TAG})",
+      as: {Int64, Int64}
+    )
+  end
+
   def stats(top_n : Int32 = 10, recent_n : Int32 = 5, used_n : Int32 = 5, *, group_prefix : Bool = false) : Stats
-    total_dirs = @db.scalar("SELECT COUNT(*) FROM directories").as(Int64)
-    # Count only tags with at least one active association, so the
-    # headline number matches the `Top tags` rows below (and `doma tags`)
-    # rather than including tags whose only association has expired.
-    total_tags = @db.scalar(
-      "SELECT COUNT(*) FROM tags t WHERE #{ACTIVE_TAG}"
-    ).as(Int64)
+    total_dirs, total_tags = totals
 
     # Count live bindings per tag first. Prefix rollups must happen
     # before LIMIT, and a bare tag stays separate from its descendants.

@@ -172,13 +172,15 @@ module Doma::CLI
           end
         end
 
-        if paths_only && group_by_tag && !query && tags.empty? && excludes.empty?
-          db.each_grouped_path(include_expired) do |path|
+        if paths_only && group_by_tag && !query && !dynamic &&
+           tag_in.size + tag_ex.size <= Doma::Sql::MAX_BINDS &&
+           {tag_in, tag_ex}.all? { |names| names.none? { |name| Doma::TagGlob.pattern?(name) } }
+          db.each_grouped_path(include_expired, tag_in, tag_ex) do |path|
             STDOUT << path << sep
             written = true
           end
-          report_empty(db, tags, excludes, query, 0_i64) unless written
-          return
+          # A filtered miss still needs the expiry footer and hints.
+          return if written
         end
 
         if paths_only && stream && !dynamic && !query && SweepArgs.project_paths?(tag_in, tag_ex)
@@ -194,9 +196,9 @@ module Doma::CLI
         if json_mode && stream
           JSON.build(STDOUT) do |json|
             json.array do
-              db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
-                next unless failed.matches?(row.path)
-                entry = include_expired ? row : row.active_at(now)
+              cutoff = include_expired ? nil : now
+              db.each_listing(tag_in.first?, by, paths: failed.scope, active_at: cutoff) do |entry|
+                next unless failed.matches?(entry.path)
                 write_row(json, entry, check_existence) if filter.matches?(entry)
               end
             end
@@ -207,16 +209,18 @@ module Doma::CLI
 
         # Derive the footer and visible tags from the same SQL rows. With
         # @sets, count only surviving paths without running Git again.
+        groups = Groups.new if group_by_tag
         entries = [] of Doma::Entry
         count_hidden = !include_expired && !json_mode && !pick_mode && !Doma::Logger.quiet?
         hidden_by_id = {} of Int64 => Int32
         hidden = 0_i64
         missing = 0
-        count_missing = !check_existence && !Doma::Logger.quiet?
-        color = stream && !paths_only && Doma::Logger.color_enabled?
-        db.each_listing(tag_in.first?, by, paths: failed.scope) do |row|
+        count_missing = !paths_only && !json_mode && !check_existence && !Doma::Logger.quiet?
+        color = !json_mode && !paths_only && Doma::Logger.color_enabled?
+        cutoff = now unless count_hidden || include_expired
+        db.each_listing(tag_in.first?, by, paths: failed.scope, active_at: cutoff) do |row|
           next unless failed.matches?(row.path)
-          entry = include_expired ? row : row.active_at(now)
+          entry = count_hidden ? row.active_at(now) : row
           matches = filter.matches?(entry)
           if count_hidden && (expired = row.tags.size - entry.tags.size) > 0
             if !dynamic
@@ -228,60 +232,118 @@ module Doma::CLI
             end
           end
           next unless matches
-          unless stream
+          if git_sets || pick_mode
             entries << entry
             next
           end
 
           written = true
-          if paths_only
-            STDOUT << entry.path << sep
-          else
-            puts render_row(entry, check_existence, color)
+          missing += 1 if count_missing && gone?(entry.path)
+          output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
+        end
+
+        if git_sets || pick_mode
+          entries = SweepArgs.apply_git_sets(entries, set_in, set_ex)
+          hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
+          if pick_mode
+            return run_pick(db, entries, pick_query, pick_override, tags, excludes, query)
+          end
+          written = !entries.empty?
+          if json_mode && !groups
+            JSON.build(STDOUT) do |json|
+              json.array { entries.each { |entry| write_row(json, entry, check_existence) } }
+            end
+            puts
+            return
+          end
+          entries.each do |entry|
             missing += 1 if count_missing && gone?(entry.path)
+            output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
           end
         end
 
-        if stream
-          if !written
-            report_empty(db, tags, excludes, query, hidden)
-          elsif !paths_only
-            print_ttl_footer(hidden)
-            print_missing_footer(missing)
-          end
+        if !written && !json_mode
+          report_empty(db, tags, excludes, query, hidden)
           return
         end
-
-        entries = SweepArgs.apply_git_sets(entries, set_in, set_ex)
-        hidden = entries.sum(0_i64) { |e| hidden_by_id[e.id]? || 0 } unless hidden_by_id.empty?
-
-        if pick_mode
-          run_pick(db, entries, pick_query, pick_override, tags, excludes, query)
-        elsif json_mode
-          emit_json(entries, group_by_tag, check_existence)
-        elsif entries.empty?
-          report_empty(db, tags, excludes, query, hidden)
-        elsif paths_only
-          emit_paths(entries, group_by_tag, null_sep)
-        else
-          emit_text(entries, group_by_tag, check_existence, hidden)
+        emit_groups(groups, json_mode, paths_only, sep, color) if groups
+        unless paths_only || json_mode
+          print_ttl_footer(hidden)
+          print_missing_footer(missing)
         end
       end
     end
 
-    private def emit_json(entries : Array(Doma::Entry), group_by_tag : Bool, check_existence : Bool)
-      JSON.build(STDOUT) do |json|
-        if group_by_tag
-          json.object do
-            group_entries_by_tag(entries).each do |key, group|
-              json.field(key) { json.array { group.each { |e| write_row(json, e, check_existence) } } }
-            end
-          end
+    # One string per directory, shared by every group it belongs to.
+    # Rows arrive in path order. The empty key is always emitted last.
+    private class Groups
+      @buckets = {} of String => Array(String)
+
+      def add(tags : Array(String), row : String)
+        if tags.empty?
+          (@buckets[""] ||= [] of String) << row
         else
-          json.array { entries.each { |e| write_row(json, e, check_existence) } }
+          tags.each { |tag| (@buckets[tag] ||= [] of String) << row }
         end
       end
-      puts
+
+      # A path-only listing emits each directory at its first tag.
+      def add_path(entry : Doma::Entry)
+        (@buckets[entry.tags.first? || ""] ||= [] of String) << entry.path
+      end
+
+      def emit_paths(sep : Char)
+        each { |_, rows| rows.each { |path| STDOUT << path << sep } }
+      end
+
+      def each(&)
+        @buckets.keys.sort!.each do |tag|
+          yield tag, @buckets[tag] unless tag.empty?
+        end
+        yield "", @buckets[""] if @buckets.has_key?("")
+      end
+    end
+
+    # Ungrouped JSON is written directly inside its array.
+    private def output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
+      unless groups
+        if paths_only
+          STDOUT << entry.path << sep
+        else
+          puts render_row(entry, check_existence, color)
+        end
+        return
+      end
+      if paths_only
+        groups.add_path(entry)
+      elsif json_mode
+        groups.add(entry.tags, JSON.build { |json| write_row(json, entry, check_existence) })
+      else
+        groups.add(entry.tags, render_row(entry, check_existence, color))
+      end
+    end
+
+    private def emit_groups(groups, json_mode, paths_only, sep, color)
+      if paths_only
+        groups.emit_paths(sep)
+      elsif json_mode
+        JSON.build(STDOUT) do |json|
+          json.object do
+            groups.each do |key, group|
+              # Only complete objects from JSON.build enter this branch.
+              json.field(key) { json.array { group.each { |row| json.raw(row) } } }
+            end
+          end
+        end
+        puts
+      else
+        groups.each do |tag_key, group|
+          header = tag_key.empty? ? "(no tags)" : "##{tag_key}"
+          header = header.colorize(:yellow).bold.to_s if color
+          puts header
+          group.each { |row| STDOUT << "  " << row << '\n' }
+        end
+      end
     end
 
     # Nothing matched: explain why (the empty_message), then layer on the
@@ -301,54 +363,6 @@ module Doma::CLI
       # does. Point them at the obvious next step.
       if tags.empty? && query.nil? && db.empty?
         STDERR.puts "  hint: try `doma add .` to register the current directory"
-      end
-    end
-
-    # Print paths only, one per line (or NUL-terminated for `-0`). Each
-    # value is *terminated* (not just separated) by the chosen delimiter,
-    # matching `find -print0` semantics so xargs -0 sees a clean N-record
-    # stream.
-    private def emit_paths(entries : Array(Doma::Entry), group_by_tag : Bool, null_sep : Bool)
-      sep = null_sep ? '\0' : '\n'
-      if group_by_tag
-        # A path is emitted at its first tag in lexical order. Listing
-        # rows already have sorted tags and arrive in path order.
-        buckets = {} of String => Array(String)
-        entries.each do |entry|
-          (buckets[entry.tags.first? || ""] ||= [] of String) << entry.path
-        end
-        untagged = buckets.delete("")
-        buckets.keys.sort!.each do |tag|
-          buckets[tag].each { |path| STDOUT << path << sep }
-        end
-        untagged.try &.each { |path| STDOUT << path << sep }
-      else
-        entries.each { |e| STDOUT.print(e.path); STDOUT.print(sep) }
-      end
-    end
-
-    # Default human-facing listing: the short_id / path / tags columns
-    # (optionally grouped under tag headers), then the two footers that
-    # surface what the default view hides — TTL-expired tags and missing
-    # paths — alongside the flag that would reveal each.
-    private def emit_text(entries : Array(Doma::Entry), group_by_tag : Bool, check_existence : Bool, hidden : Int64)
-      color = Doma::Logger.color_enabled?
-      if group_by_tag
-        group_entries_by_tag(entries).each do |(tag_key, group)|
-          header = tag_key.empty? ? "(no tags)" : "##{tag_key}"
-          header = header.colorize(:yellow).bold.to_s if color
-          puts header
-          group.each { |e| puts "  #{render_row(e, check_existence, color)}" }
-        end
-      else
-        entries.each { |e| puts render_row(e, check_existence, color) }
-      end
-
-      print_ttl_footer(hidden)
-
-      # Count once per directory even if it appeared in multiple groups.
-      unless check_existence || Doma::Logger.quiet?
-        print_missing_footer(entries.count { |e| gone?(e.path) })
       end
     end
 
@@ -511,42 +525,26 @@ module Doma::CLI
       end
     end
 
-    # Bucket entries by tag name. An entry with N tags lands in N
-    # buckets — the `--by tag` view is meant to show *every* tag's
-    # contents, not pick a primary. Untagged entries collect under the
-    # empty-string key so they can render under a "(no tags)" header
-    # at the end.
-    private def group_entries_by_tag(entries : Array(Doma::Entry)) : Array({String, Array(Doma::Entry)})
-      buckets = {} of String => Array(Doma::Entry)
-      entries.each do |e|
-        if e.tags.empty?
-          (buckets[""] ||= [] of Doma::Entry) << e
-        else
-          e.tags.each { |t| (buckets[t] ||= [] of Doma::Entry) << e }
-        end
-      end
-      ordered = buckets.keys.reject(&.empty?).sort!.map { |k| {k, buckets[k]} }
-      if untagged = buckets[""]?
-        ordered << {"", untagged}
-      end
-      ordered
-    end
-
     # Shared row formatter for the default (non-paths, non-json) output.
     # Extracted so the grouped renderer can prefix each line with two
     # spaces of indent without duplicating the column logic.
     private def render_row(e : Doma::Entry, check_existence : Bool, color : Bool) : String
-      short_str = color ? e.short_id.colorize(:dark_gray).to_s : e.short_id
-      # Sanitize before colorizing. `--paths` / `--json` keep the raw path.
       shown = Doma::TUI::Text.sanitize(e.path)
-      path_str = color ? shown.colorize(:cyan).to_s : shown
-      ttl_map = e.expirations
-      tags_str = e.tags.join(' ') { |t| Doma::TagRenderer.render(t, ttl_map.try(&.[t]?), color) }
-      marker = ""
-      if check_existence && gone?(e.path)
-        marker = color ? " #{"[gone]".colorize(:red)}" : " [gone]"
+      String.build do |io|
+        if color
+          io << e.short_id.colorize(:dark_gray) << "  " << shown.colorize(:cyan)
+        else
+          io << e.short_id << "  " << shown
+        end
+        io << '\t'
+        e.tags.each_with_index do |tag, index|
+          io << ' ' unless index.zero?
+          Doma::TagRenderer.write(io, tag, e.expirations.try(&.[tag]?), color)
+        end
+        if check_existence && gone?(e.path)
+          io << ' ' << (color ? "[gone]".colorize(:red) : "[gone]")
+        end
       end
-      "#{short_str}  #{path_str}\t#{tags_str}#{marker}"
     end
 
     private def write_row(json : JSON::Builder, entry : Doma::Entry, check_existence : Bool)

@@ -95,3 +95,46 @@ describe "Batched SQLite operations" do
     end
   end
 end
+
+describe "Listing and maintenance queries" do
+  it "preserves active tags and untagged rows at the retry bind limit" do
+    with_temp_db do |db|
+      db.add("/cutoff/a", ["old"], validate_path: false, expires_at: 10_i64)
+      db.add("/cutoff/a", ["live"], validate_path: false, expires_at: 11_i64)
+      db.add("/cutoff/b", ["old"], validate_path: false, expires_at: 10_i64)
+      db.add("/cutoff/c", [] of String, validate_path: false)
+      paths = Set{"/cutoff/a", "/cutoff/b", "/cutoff/c"}
+      (Doma::Sql::MAX_BINDS - 4).times { |i| paths << "/missing/#{i}" }
+      rows = [] of Doma::Entry
+      db.each_listing(paths: paths, active_at: 10_i64) { |row| rows << row }
+      rows.map(&.tags).should eq([["live"], [] of String, [] of String])
+      rows.first.expirations.should eq({"live" => 11_i64})
+      retry_rows = [] of Doma::Entry
+      db.each_listing("old", paths: paths, active_at: 10_i64) { |row| retry_rows << row }
+      retry_rows.should eq(rows.first(2))
+    end
+  end
+
+  it "reports requested removals in multiple batches and keeps shared bindings" do
+    with_temp_db do |db|
+      tags = Array.new(999) { |i| "batch-#{i}" }
+      db.add("/bindings/a", [tags.first, tags.last, "other"], validate_path: false)
+      db.add("/bindings/b", [tags.first], validate_path: false)
+      report = Set(String).new
+      db.remove_tags_at("/bindings/a", tags, report: report).removed?.should be_true
+      report.should eq(Set{tags.first, tags.last})
+      db.tag_names.should eq([tags.first, "other"])
+    end
+  end
+
+  it "prunes quietly without dropping live tags or their directories" do
+    with_temp_db do |db|
+      db.add("/prune/a", ["old", "shared"], validate_path: false, expires_at: 1_i64)
+      db.add("/prune/b", ["shared"], validate_path: false)
+      db.prune_expired_silently!
+      db.expired_tag_count.should eq(0)
+      db.tag_names.should eq(["shared"])
+      db.directories.map(&.tags).should eq([[] of String, ["shared"]])
+    end
+  end
+end

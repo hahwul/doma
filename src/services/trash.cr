@@ -73,8 +73,8 @@ module Doma
     # Match restore's lock order (trash first, then SQLite). Keep the
     # lock through commit so nobody else can append or consume these
     # snapshots before we know the transaction succeeded.
-    def remove!(db : Doma::Database, candidates : Array(Doma::Entry), *, missing_only : Bool = false, prune : Bool = true)
-      return candidates if candidates.empty?
+    def remove!(db : Doma::Database, candidates : Array(Doma::Entry) | Array(Doma::Database::RemovalTarget), *, missing_only : Bool = false, prune : Bool = true)
+      return [] of Doma::Entry if candidates.empty?
       with_lock do
         prune_expired! if prune
         previous = Journal.current(db)

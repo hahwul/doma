@@ -221,3 +221,25 @@ describe "list/tui fixes" do
     end
   end
 end
+
+describe "Grouped listing output" do
+  it "shares escaped JSON rows and keeps expired-only paths in the last group" do
+    pending! "binary not built" unless File.exists?(FIX_LT_BIN)
+    with_temp_db do |db|
+      home = Doma::Config.home
+      path = "/group/한글\n\"quoted\""
+      db.add(path, %w[z a], validate_path: false)
+      db.add("/group/old", ["old"], expires_at: 1_i64, validate_path: false)
+      db.add("/group/b", %w[b z], validate_path: false)
+      result = lt_run(%w[list --by tag --json --check], home)
+      result[:status].success?.should be_true
+      groups = JSON.parse(result[:out]).as_h
+      groups.keys.should eq(["a", "b", "z", ""])
+      groups["a"][0].should eq(groups["z"][1])
+      groups["a"][0]["path"].as_s.should eq(path)
+      groups[""][0]["path"].as_s.should eq("/group/old")
+      ordered = lt_run(%w[list --by tag -t z -0], home)
+      ordered[:out].should eq("#{path}\0/group/b\0")
+    end
+  end
+end

@@ -89,10 +89,10 @@ module Doma::CLI
 
       begin
         Doma::Database.open(path) do |db|
-          stats = db.stats(top_n: 0, recent_n: 0)
-          kv "directories", stats.total_directories.to_s
-          kv "tags", stats.total_tags.to_s
-          missing = db.dead_paths.size
+          directories, tags = db.totals
+          kv "directories", directories.to_s
+          kv "tags", tags.to_s
+          missing = db.dead_path_count
           if missing > 0
             kv "missing on disk", "#{missing} (run `doma prune --gone` to clean up)"
           end

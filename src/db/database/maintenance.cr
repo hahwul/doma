@@ -4,19 +4,18 @@
 class Doma::Database
   # ---------- Maintenance ----------
 
-  # Returns entries whose registered path no longer exists on disk.
-  # `Dir.exists?` rather than `File.exists?` because we explicitly
-  # store directories — a path that's been replaced by a regular file
-  # is just as broken for our purposes.
-  #
-  # We pull only the columns the prune/list-check display actually
-  # needs (id, short_id, path, basename) and pass an empty tag list
-  # to `Entry.new`. The previous implementation went through the full
-  # `directories()` query whose GROUP_CONCAT subquery hydrates every
-  # active tag for every directory — wasted work since the only
-  # caller (`prune --gone`) prints just the path. At 10k rows the
-  # cheap variant is roughly 2× faster, and the saved work scales
-  # linearly with tag fanout.
+  # Doctor only reports a count. A path-only scan can use the
+  # covering path index and retain no entries.
+  def dead_path_count : Int64
+    count = 0_i64
+    @db.query_each("SELECT path FROM directories") do |row|
+      count += 1 if missing_directory?(row.read(String))
+    end
+    count
+  end
+
+  # Callers that need Entry values get directory metadata but no tags.
+  # Prune selects narrower identities through missing_targets below.
   def dead_paths : Array(Entry)
     missing = [] of Entry
     @db.query_each("SELECT path, id, short_id, basename FROM directories") do |row|
@@ -50,30 +49,102 @@ class Doma::Database
       # report what was swept. Deferring this to after the DELETE
       # would lose them; the JOIN is cheap because the WHERE filters
       # to already-expired rows only.
+      previous_id = nil
+      path = ""
       cnn.query_each(<<-SQL, now) do |row|
-        SELECT d.path, t.name
+        SELECT d.id, t.name, d.path
         FROM directory_tags dt
         INNER JOIN directories d ON d.id = dt.directory_id
         INNER JOIN tags t ON t.id = dt.tag_id
         WHERE dt.expires_at IS NOT NULL AND dt.expires_at <= ?
         ORDER BY d.path, t.name
         SQL
-        removed << ExpiredAssoc.new(row.read(String), row.read(String))
+        id, tag = row.read(Int64, String)
+        path = row.read(String) if previous_id != id
+        previous_id = id
+        removed << ExpiredAssoc.new(path, tag)
       end
       next if removed.empty?
 
-      cnn.exec(
-        "DELETE FROM directory_tags WHERE expires_at IS NOT NULL AND expires_at <= ?", now
-      )
-      cleanup_orphans_tx(cnn)
+      delete_expired_tx(cnn, now)
     end
     removed
+  end
+
+  def prune_expired_silently! : Nil
+    transaction { |cnn| delete_expired_tx(cnn, Time.utc.to_unix) }
+  end
+
+  private def delete_expired_tx(cnn : DB::Connection, now : Int64)
+    result = cnn.exec("DELETE FROM directory_tags WHERE expires_at IS NOT NULL AND expires_at <= ?", now)
+    cleanup_orphans_tx(cnn) if result.rows_affected > 0
+  end
+
+  # The actual trash snapshot is read under the writer lock. Selection
+  # needs just enough to recognize the same registration at that point.
+  record RemovalTarget, id : Int64, path : String, short_id : String
+
+  def missing_targets : Array(RemovalTarget)
+    missing = [] of RemovalTarget
+    @db.query_each("SELECT path, id, short_id FROM directories") do |row|
+      path = row.read(String)
+      next unless missing_directory?(path)
+      missing << RemovalTarget.new(row.read(Int64), path, row.read(String))
+    end
+    missing
+  end
+
+  def removal_target(path : String) : RemovalTarget?
+    if pair = @db.query_one?("SELECT id, short_id FROM directories WHERE path = ?", path, as: {Int64, String})
+      RemovalTarget.new(pair[0], path, pair[1])
+    end
+  end
+
+  # Batch exact lookups without changing argument order. A miss makes
+  # the CLI fall back to individual alias and short ID resolution.
+  def removal_targets(paths : Array(String)) : Array(RemovalTarget)?
+    candidates = [] of RemovalTarget
+    Sql.each_batch(paths) do |batch|
+      by_path = {} of String => RemovalTarget
+      @db.query_each("SELECT id, path, short_id FROM directories WHERE path IN (#{Sql.placeholders_for(batch.size)})", args: batch) do |row|
+        id, path, short_id = row.read(Int64, String, String)
+        by_path[path] = RemovalTarget.new(id, path, short_id)
+      end
+      return unless by_path.size == batch.size
+      batch.each { |path| candidates << by_path[path] }
+    end
+    candidates
+  end
+
+  # Permanent removal needs the same identity and disk rechecks as
+  # trash, but can skip all tag and deadline reads. Keep the original
+  # order and only retain a batch of current identities at a time.
+  def remove_permanently!(candidates : Array(RemovalTarget), *, missing_only : Bool) : Array(RemovalTarget)
+    selected = [] of RemovalTarget
+    return selected if candidates.empty?
+    transaction do |cnn|
+      Sql.each_batch(candidates) do |batch|
+        ids = batch.map(&.id)
+        current = {} of Int64 => RemovalTarget
+        cnn.query_each("SELECT id, path, short_id FROM directories WHERE id IN (#{Sql.placeholders_for(ids.size)})", args: ids) do |row|
+          id, path, short_id = row.read(Int64, String, String)
+          current[id] = RemovalTarget.new(id, path, short_id)
+        end
+        batch.each do |target|
+          next unless current[target.id]? == target
+          next if missing_only && !missing_directory?(target.path)
+          selected << target
+        end
+      end
+      delete_selected_tx(cnn, selected)
+    end
+    selected
   end
 
   # Revalidate the identity under BEGIN IMMEDIATE. A concurrent move keeps
   # the id, and replacing a registration can reuse its path. Neither is the
   # row the caller selected. Never wait for the trash lock inside this block.
-  def remove_selected!(candidates : Array(Entry), *, missing_only : Bool, &) : Array(Entry)
+  def remove_selected!(candidates : Array(Entry) | Array(RemovalTarget), *, missing_only : Bool, &) : Array(Entry)
     selected = [] of Entry
     return selected if candidates.empty?
     transaction do |cnn|
@@ -92,10 +163,14 @@ class Doma::Database
       end
       next if selected.empty?
       yield selected, cnn
-      count = remove_ids_tx(cnn, selected.map(&.id))
-      raise ConflictError.new("could not remove every selected directory") unless count == selected.size
+      delete_selected_tx(cnn, selected)
     end
     selected
+  end
+
+  private def delete_selected_tx(cnn, selected)
+    count = remove_ids_tx(cnn, selected.map(&.id))
+    raise ConflictError.new("could not remove every selected directory") unless count == selected.size
   end
 
   private def missing_directory?(path : String) : Bool

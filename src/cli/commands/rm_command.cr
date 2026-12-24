@@ -70,9 +70,9 @@ module Doma::CLI
           if cleaned_tags.empty?
             removed = if batch
                         batch[abs]?
-                      elsif candidate = db.find_entry(abs)
+                      elsif candidate = db.removal_target(abs)
                         if hard
-                          db.remove_selected!([candidate], missing_only: false) { }.first?
+                          db.remove_permanently!([candidate], missing_only: false).first?
                         else
                           Doma::Trash.remove!(db, [candidate], prune: prune_trash).first?
                         end
@@ -95,12 +95,13 @@ module Doma::CLI
               Doma::Logger.detail(not_registered_hint(db, raw))
             end
           else
-            on_path = db.find_entry(abs).try(&.tags) || [] of String
-            case db.remove_tags(path, cleaned_tags)
+            on_path = Set(String).new unless Doma::Logger.quiet?
+            case db.remove_tags_at(abs, cleaned_tags, report: on_path)
             in Doma::Database::RemoveTagsResult::Removed
-              absent = cleaned_tags - on_path
+              next unless on_path
+              removed_tags, absent = cleaned_tags.partition { |tag| on_path.includes?(tag) }
               note = absent.empty? ? "" : "; not on path: #{absent.join(", ")}"
-              Doma::Logger.success "untagged #{abs} (#{(cleaned_tags & on_path).join(", ")}#{note})"
+              Doma::Logger.success "untagged #{abs} (#{removed_tags.join(", ")}#{note})"
             in Doma::Database::RemoveTagsResult::NoMatch
               # None of the requested tags were on this path. Treat like
               # `not registered`: nothing was actually changed, so exit
@@ -138,10 +139,9 @@ module Doma::CLI
     # and short IDs whose resolution can depend on an earlier deletion.
     private def trash_batch(db : Database, paths : Array(String))
       return if paths.size < 2 || paths.uniq.size != paths.size
-      candidates = paths.map do |path|
-        return unless path.starts_with?('/')
-        db.find_entry(path) || return
-      end
+      return unless paths.all?(&.starts_with?('/'))
+      candidates = db.removal_targets(paths)
+      return unless candidates
       Trash.remove!(db, candidates).to_h { |entry| {entry.path, entry} }
     end
 
@@ -155,7 +155,7 @@ module Doma::CLI
     end
 
     private def registered_path?(db : Doma::Database, raw : String) : Bool
-      !db.find_entry(db.row_path(raw)).nil?
+      !db.removal_target(db.row_path(raw)).nil?
     rescue Doma::ValidationError
       false # relative input with no cwd: only the short_id reading is left
     end
