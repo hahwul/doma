@@ -49,14 +49,20 @@ module Doma::CLI
         stats = db.stats(top_n: top_n, recent_n: recent_n, used_n: used_n, group_prefix: group_prefix)
 
         if json_mode
-          payload = {
-            "total_directories" => stats.total_directories,
-            "total_tags"        => stats.total_tags,
-            "top_tags"          => stats.top_tags.map { |t| {"name" => t.name, "count" => t.count} },
-            "recent"            => stats.recent.map { |r| {"path" => r[:path], "created_at" => r[:created_at]} },
-            "most_used"         => stats.most_used.map { |r| {"path" => r[:path], "last_used_at" => r[:last_used_at]} },
-          }
-          puts payload.to_json
+          JSON.build(STDOUT) do |json|
+            json.object do
+              json.field "total_directories", stats.total_directories
+              json.field "total_tags", stats.total_tags
+              json.field "top_tags" do
+                json.array do
+                  stats.top_tags.each { |tag| {name: tag.name, count: tag.count}.to_json(json) }
+                end
+              end
+              json.field "recent", stats.recent
+              json.field "most_used", stats.most_used
+            end
+          end
+          puts
           return
         end
 
