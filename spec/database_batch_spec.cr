@@ -167,3 +167,64 @@ describe "Listing and maintenance queries" do
     end
   end
 end
+
+describe "Literal path projections" do
+  it "keeps tag intersections, OR groups, exclusions and expirations independent" do
+    with_temp_db do |db|
+      db.add("/proj/a", %w[z b c], validate_path: false)
+      db.add("/proj/b", %w[z b c skip], validate_path: false)
+      db.add("/proj/c", %w[z c], validate_path: false)
+      db.add("/proj/c", ["b"], validate_path: false, expires_at: 1_i64)
+      db.add("/proj/d", ["z"], validate_path: false)
+      db.add("/proj/e", [] of String, validate_path: false)
+      db.add("/proj/f", ["a"], validate_path: false)
+
+      [false, true].each do |expired|
+        [%w[z b z], %w[c b z], %w[b z], %w[b]].each do |tags|
+          expected = expired ? %w[/proj/a /proj/c] : %w[/proj/a]
+          paths = [] of String
+          db.each_path(tags, ["skip"], Doma::Database::SortBy::Path, expired, any_tags: Set{"c", "missing"}) { |path| paths << path }
+          paths.should eq(expected)
+          paths.clear
+          db.each_grouped_path(expired, tags, ["skip"], any_tags: Set{"c", "missing"}) { |path| paths << path }
+          paths.should eq(expected)
+        end
+      end
+      groups = [] of String
+      db.each_grouped_path(false) { |path| groups << path }
+      groups.should eq(%w[/proj/f /proj/a /proj/b /proj/c /proj/d /proj/e])
+    end
+  end
+end
+
+describe "Entry candidate filtering" do
+  it "keeps the full ordered tag snapshot and deadlines when narrowing by literals" do
+    with_temp_db do |db|
+      db.add("/scope/a", %w[z y], validate_path: false, expires_at: 30_i64)
+      db.add("/scope/a", %w[b a], validate_path: false, expires_at: 20_i64)
+      db.add("/scope/b", %w[z b], validate_path: false)
+      db.add("/scope/c", %w[a b], validate_path: false)
+      entries = [] of Doma::Entry
+      db.each_listing(%w[z z b], any_tags: Set{"a", "y"}, active_at: 10_i64) do |entry|
+        entries << entry if Doma::TagGlob.satisfy?(entry.tags, %w[z z b], [] of String, Set{"a", "y"})
+      end
+      entries.map(&.path).should eq(["/scope/a"])
+      entries.first.tags.should eq(%w[a b y z])
+      entries.first.expirations.try(&.to_a).should eq([{"a", 20_i64}, {"b", 20_i64}, {"y", 30_i64}, {"z", 30_i64}])
+    end
+  end
+
+  it "checks oversized OR groups and scoped retries against the final tags" do
+    with_temp_db do |db|
+      db.add("/scope/a", %w[work api], validate_path: false)
+      db.add("/scope/b", %w[work], validate_path: false)
+      alternatives = Array.new(Doma::Sql::MAX_BINDS) { |i| "other#{i}" }.to_set
+      alternatives << "api"
+      entries = Doma::CLI::SweepArgs.select(db, ["work"], Array(String).new, Doma::Database::SortBy::Path, any_tags: alternatives)
+      entries.map(&.path).should eq(["/scope/a"])
+      Doma::LastRun.save(%w[/scope/a /scope/b])
+      entries = Doma::CLI::SweepArgs.select(db, %w[@failed w* api], Array(String).new, Doma::Database::SortBy::Path)
+      entries.map(&.path).should eq(["/scope/a"])
+    end
+  end
+end

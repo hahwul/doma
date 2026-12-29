@@ -204,6 +204,30 @@ describe "run/status fixes" do
 end
 
 describe "Git selector probes" do
+  it "skips untracked walks for branch and upstream selectors only" do
+    pending! "binary not built" unless File.exists?(FIX_RS_BIN)
+    with_rs_home do |home|
+      repo = rs_repo(File.join(home, "repo"))
+      rs_git(repo, "branch", "-M", "main")
+      File.write(File.join(repo, "new.txt"), "dirty")
+      rs(["add", repo, "-t", "x"], home)[:status].success?.should be_true
+      [
+        { %w[list --branch main --json], "no" },
+        { %w[run x -x @behind --dry-run --json -- true], "no" },
+        { %w[list --branch main -x @dirty --json], "all" },
+        { %w[status --branch main --json], "all" },
+      ].each_with_index do |(args, untracked), i|
+        trace = File.join(home, "trace-#{i}")
+        output = IO::Memory.new
+        env = rs_env(home).merge({"GIT_TRACE2_EVENT" => trace})
+        Process.run(FIX_RS_BIN, args, env: env, output: output).success?.should be_true
+        expected = args.includes?("@dirty") ? [] of String : [repo]
+        JSON.parse(output.to_s).as_a.map(&.["path"].as_s).should eq(expected)
+        File.read(trace).should contain("--untracked-files=#{untracked}")
+      end
+    end
+  end
+
   it "uses one status per path across include, exclude and report predicates" do
     pending! "binary not built" unless File.exists?(FIX_RS_BIN)
     with_rs_home do |home|

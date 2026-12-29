@@ -6,6 +6,8 @@
 class Doma::Database
   # ---------- Queries ----------
 
+  alias TagSelector = String | Array(String)
+
   enum SortBy
     Path
     Recent # most-recently-used first
@@ -23,9 +25,9 @@ class Doma::Database
 
   # Narrow to unique directory ids before collecting their tags. A glob
   # matching several tags must only hydrate each directory once.
-  def each_directory(tag : String? = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false, paths : Set(String)? = nil, &)
+  def each_directory(tag : TagSelector? = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false, paths : Set(String)? = nil, any_tags : Set(String)? = nil, &)
     tag_select = include_expired ? TAGS_GROUP_CONCAT_ALL : TAGS_GROUP_CONCAT_ACTIVE
-    scope, args = directory_scope(tag, include_expired, paths)
+    scope, args = directory_scope(tag, include_expired, paths, any_tags)
     @db.query_each(<<-SQL, args: args) do |row|
       SELECT #{ENTRY_COLUMNS}, #{tag_select}
       FROM directories d
@@ -36,7 +38,33 @@ class Doma::Database
     end
   end
 
-  private def directory_scope(tag : String?, include_expired : Bool, paths : Set(String)?)
+  # A broad OR group can cost more to materialize than a full listing.
+  # Probe only the tag index, stopping at a fixed number of bindings.
+  # The estimate only selects a plan. Even a zero estimate must run the
+  # real query, since another shell may commit between the two reads.
+  private def sparse_tags?(names : Array(String)) : Bool
+    @db.query_one?(<<-SQL, args: names, as: Int64).nil?
+      SELECT 1 FROM directory_tags
+      WHERE tag_id IN (SELECT id FROM tags WHERE name IN (#{Sql.placeholders_for(names.size)}))
+      LIMIT 1 OFFSET 4096
+      SQL
+  end
+
+  # CLI callers recheck every selector against each complete entry.
+  # Use one small mandatory set as a prefilter, falling back to the
+  # original first pattern for broad filters. Bound the number of probes
+  # even for huge selector lists. A retry list already has a path index.
+  private def directory_scope(selector : TagSelector?, include_expired : Bool, paths : Set(String)?, any_tags = nil)
+    tag = selector.is_a?(Array) ? selector.first? : selector
+    unless paths
+      if any_tags && 0 < any_tags.size < Sql::MAX_BINDS && sparse_tags?(any_tags.to_a)
+        return literal_scope([] of String, [] of String, include_expired, any_tags)
+      end
+      if selector.is_a?(Array) && selector.size > 1
+        small = selector.first(4).find { |name| !TagGlob.pattern?(name) && sparse_tags?([name]) }
+        tag = small || tag
+      end
+    end
     return {"WHERE 0", [] of String} if paths && paths.empty?
     args = tag ? [tag] : [] of String
     scope = ""
@@ -105,13 +133,15 @@ class Doma::Database
   def each_grouped_path(include_expired : Bool, includes = [] of String, excludes = [] of String, *, any_tags = Set(String).new, &)
     scope, args = literal_scope(includes, excludes, include_expired, any_tags)
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+    # A scalar minimum avoids grouping the entire join. SQLite sorts
+    # blobs after every text value, so X'' puts untagged rows last.
     @db.query_each(<<-SQL, args: args) do |row|
       SELECT d.path FROM directories d
-      LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry}
-      LEFT JOIN tags t ON t.id = dt.tag_id
       #{scope}
-      GROUP BY d.id
-      ORDER BY MIN(t.name) IS NULL, MIN(t.name), d.path
+      ORDER BY COALESCE((
+        SELECT MIN(t.name) FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id
+        WHERE dt.directory_id = d.id#{expiry}
+      ), X''), d.path
       SQL
       yield row.read(String)
     end
@@ -134,10 +164,26 @@ class Doma::Database
 
   private def literal_scope(includes, excludes, include_expired, any_tags)
     tags = includes.uniq
+    # SQLite commonly drives the join from the first binding. Prefer
+    # the smaller set when just one of the two tags is widespread.
+    if tags.size == 2 && !sparse_tags?([tags.first]) && sparse_tags?([tags.last])
+      tags.reverse!
+    end
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
     predicates = [] of String
-    unless tags.empty?
-      group = tags.size == 1 ? "" : " GROUP BY dt.directory_id HAVING COUNT(*) = #{tags.size}"
+    joins = ""
+    # The unique (directory_id, tag_id) key makes each literal join
+    # one-to-one. Keep large intersections on the grouped plan so the
+    # number of tables never approaches SQLite's join limit.
+    if tags.size <= 2
+      tags.size.times do |i|
+        binding = "binding#{i}"
+        live = include_expired ? "" : " AND (#{binding}.expires_at IS NULL OR #{binding}.expires_at > #{NOW_EPOCH})"
+        joins += " JOIN directory_tags #{binding} ON #{binding}.directory_id = d.id " \
+                 "AND #{binding}.tag_id = (SELECT id FROM tags WHERE name = ?)#{live}"
+      end
+    else
+      group = " GROUP BY dt.directory_id HAVING COUNT(*) = #{tags.size}"
       predicates << "d.id IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
                     "WHERE t.name IN (#{Sql.placeholders_for(tags.size)})#{expiry}#{group})"
     end
@@ -152,15 +198,15 @@ class Doma::Database
       args.concat(any_tags)
     end
     scope = predicates.empty? ? "" : "WHERE #{predicates.join(" AND ")}"
-    {scope, args}
+    {joins + " " + scope, args}
   end
 
   # Include lapsed tags so the caller can derive both the visible rows and
   # the expiry footer from the same snapshot. IN prevents duplicate rows
   # when a glob matches more than one tag on the same directory.
-  def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, active_at : Int64? = nil, &)
+  def each_listing(tag : TagSelector? = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, active_at : Int64? = nil, any_tags : Set(String)? = nil, &)
     # Leave a bind for the cutoff even with a full retry set.
-    scope, args = directory_scope(tag, true, paths)
+    scope, args = directory_scope(tag, true, paths, any_tags)
     if active_at && args.size == Sql::MAX_BINDS
       return each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry.active_at(active_at) }
     end
@@ -180,12 +226,12 @@ class Doma::Database
       LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry_filter}
       LEFT JOIN tags t ON t.id = dt.tag_id
       #{scope}
-      #{order}, t.name
+      #{order}
       SQL
       id, tag, expiry = row.read(Int64, String?, Int64?)
       entry = current
       unless entry && entry.id == id
-        yield entry if entry
+        yield sort_tags(entry) if entry
         short_id, path, base, created, used = row.read(String, String, String, Int64, Int64)
         entry = Entry.new(id, short_id, path, base, [] of String, created, used)
       end
@@ -195,13 +241,23 @@ class Doma::Database
       end
       current = entry
     end
-    current.try { |entry| yield entry }
+    current.try { |entry| yield sort_tags(entry) }
+  end
+
+  # Sort one directory at a time. Adding t.name to ORDER BY makes
+  # SQLite sort repeated directory metadata for every association.
+  private def sort_tags(entry : Entry) : Entry
+    entry.tags.sort!
+    if (deadlines = entry.expirations) && deadlines.size > 1
+      entry.expirations = deadlines.keys.sort!.to_h { |name| {name, deadlines[name]} }
+    end
+    entry
   end
 
   # A single SQLite statement gives export a consistent view of tags
   # and deadlines even when another shell re-tags a directory mid-read.
   # Filter on the join so untagged and fully expired paths survive.
-  def each_snapshot_row(tag : String? = nil, &)
+  def each_snapshot_row(tag : TagSelector? = nil, &)
     # Use the tag index to narrow candidates before decoding every path.
     # The join below applies one cutoff to all tags, including this one.
     scope, args = directory_scope(tag, true, nil)

@@ -118,7 +118,7 @@ module Doma::CLI
     end
 
     # Entries carrying a match for every include and none for any exclude.
-    # The first tag include (if any) narrows the SQL read; TagGlob then
+    # Literal includes narrow the SQL read. TagGlob then
     # applies the strict shell-glob rules to every pattern, and `@sets`
     # narrow what's left.
     def self.select(db : Doma::Database, includes : Array(String), excludes : Array(String),
@@ -127,7 +127,7 @@ module Doma::CLI
       excludes, set_ex = split_sets(excludes)
       failed = FailedFilter.new(set_in, set_ex)
       entries = [] of Doma::Entry
-      db.each_directory(includes.first?, sort: sort, paths: failed.scope) do |entry|
+      db.each_directory(includes, any_tags: any_tags, sort: sort, paths: failed.scope) do |entry|
         next unless failed.matches?(entry.path)
         entries << entry if Doma::TagGlob.satisfy?(entry.tags, includes, excludes, any_tags)
       end
@@ -156,12 +156,13 @@ module Doma::CLI
         raise Doma::Error.new("git executable not found on PATH",
           hint: "#{branch ? "--branch" : selectors.first} shells out to git; install it or put it on your PATH")
       end
+      dirty = selectors.includes?("@dirty")
       hits = Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |entry|
-        status = Doma::GitStatus.probe(entry.path) if branch
+        status = Doma::GitStatus.probe_selector(entry.path, dirty: dirty) if branch
         next false if status && status.branch != branch
         selectors.all? do |name|
           member = if predicate = STATUS_SETS[name]?
-                     status ||= Doma::GitStatus.probe(entry.path)
+                     status ||= Doma::GitStatus.probe_selector(entry.path, dirty: dirty)
                      predicate.call(status)
                    else
                      (Doma::GitStatus.commits_since_tag(entry.path) || 0) > 0

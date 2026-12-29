@@ -266,7 +266,7 @@ module Doma::CLI
       if SweepArgs.project_paths?(tags, excludes, any_tags)
         db.each_path(tags, excludes, Doma::Database::SortBy::Path, false, any_tags: any_tags) { |path| yield path }
       else
-        db.each_directory(tags.first?) do |entry|
+        db.each_directory(tags, any_tags: any_tags) do |entry|
           yield entry.path if Doma::TagGlob.satisfy?(entry.tags, tags, excludes, any_tags)
         end
       end

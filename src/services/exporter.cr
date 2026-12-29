@@ -70,8 +70,7 @@ module Doma
     # Keep all its tags and deadlines together in the same SQLite read.
     private def each_entry(db : Doma::Database, filter : Filter?, &)
       matched = false
-      literal = filter.try &.includes.find { |tag| !TagGlob.pattern?(tag) }
-      each_snapshot_entry(db, literal) do |entry|
+      each_snapshot_entry(db, filter.try(&.includes)) do |entry|
         next if filter && !filter.matches?(entry)
         matched = true
         yield entry
@@ -81,9 +80,9 @@ module Doma
       end
     end
 
-    private def each_snapshot_entry(db : Doma::Database, literal : String?, &)
+    private def each_snapshot_entry(db : Doma::Database, includes : Array(String)?, &)
       current = nil
-      db.each_snapshot_row(literal) do |(path, basename, tag, expires_at)|
+      db.each_snapshot_row(includes) do |(path, basename, tag, expires_at)|
         entry = current
         unless entry && entry.path == path
           yield entry if entry
