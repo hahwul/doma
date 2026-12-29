@@ -166,13 +166,11 @@ module Doma
       # git *and* silently flip doma into quiet mode. Commands without a
       # `--` scan their whole argv, exactly as before.
       def self.apply_globals!(argv : Array(String))
-        limit = argv.index("--") || argv.size
-        kept = Array(String).new(argv.size)
-        argv.each_with_index do |arg, i|
-          next if i < limit && consume_global?(arg)
-          kept << arg
+        wrapped = false
+        argv.reject! do |arg|
+          wrapped = true if arg == "--"
+          !wrapped && consume_global?(arg)
         end
-        argv.replace(kept)
       end
 
       private def self.consume_global?(arg : String) : Bool
