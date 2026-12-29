@@ -121,7 +121,7 @@ module Doma::CLI
       # Validate lazily to preserve the path-first error for each input.
       # Successful validation is shared across the entire batch.
       validated = nil
-      Doma::Database.open(preview: dry_run) do |db|
+      with_registry(dry_run) do |db|
         results = [] of JsonRow
         failures = 0
         positional.each_slice(WRITE_BATCH) do |paths|
@@ -137,7 +137,7 @@ module Doma::CLI
             ex
           end
 
-          apply_batch(db, batch, expires_at, dry_run) if batch.any?(Registration)
+          apply_batch(db, batch, expires_at, dry_run) if db && batch.any?(Registration)
 
           # Only report successful writes after the transaction commits.
           batch.each_with_index do |item, index|
@@ -177,6 +177,16 @@ module Doma::CLI
           puts
         end
         exit 2 if failures > 0
+      end
+    end
+
+    # With no registry, every valid preview is a new registration.
+    # Avoid bootstrapping a temporary schema just to return no matches.
+    private def with_registry(preview : Bool, &)
+      if preview && !File.exists?(Doma::Config.db_path)
+        yield nil
+      else
+        Doma::Database.open(preview: preview) { |db| yield db }
       end
     end
 
@@ -253,11 +263,11 @@ module Doma::CLI
     # them at the correct command instead of canonicalizing
     # `<cwd>/<id>` and failing with "not a directory". Pure no-op for
     # everyday path inputs.
-    private def short_id_redirect_hint(db : Doma::Database, raw : String)
+    private def short_id_redirect_hint(db : Doma::Database?, raw : String)
       return unless Doma::ShortIdResolver.looks_like?(raw)
       return if File.exists?(raw)
 
-      if active = Doma::ShortIdResolver.resolve(db, raw)
+      if active = db.try { |registry| Doma::ShortIdResolver.resolve(registry, raw) }
         raise Doma::ValidationError.new(
           "looks like a short_id, not a path: #{raw}",
           "already registered as #{active}. " \

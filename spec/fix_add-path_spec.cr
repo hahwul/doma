@@ -224,6 +224,7 @@ describe "Batch registration" do
       rows = JSON.parse(result[:out]).as_a
       rows.first["error"].as_s.should contain("not a directory")
       rows.last["tags"].as_a.map(&.as_s).should eq(["work"])
+      rows.last["unchanged"].as_bool.should be_false
       rows.last["short_id"]?.should be_nil
       File.exists?(File.join(home, "doma.db")).should be_false
     end
