@@ -6,7 +6,7 @@
 class Doma::Database
   # ---------- Queries ----------
 
-  alias TagSelector = String | Array(String) | Nil
+  alias TagSelector = String | Array(String)
 
   enum SortBy
     Path
@@ -25,7 +25,7 @@ class Doma::Database
 
   # Narrow to unique directory ids before collecting their tags. A glob
   # matching several tags must only hydrate each directory once.
-  def each_directory(tag : TagSelector = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false, paths : Set(String)? = nil, any_tags : Set(String)? = nil, &)
+  def each_directory(tag : TagSelector? = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false, paths : Set(String)? = nil, any_tags : Set(String)? = nil, &)
     tag_select = include_expired ? TAGS_GROUP_CONCAT_ALL : TAGS_GROUP_CONCAT_ACTIVE
     scope, args = directory_scope(tag, include_expired, paths, any_tags)
     @db.query_each(<<-SQL, args: args) do |row|
@@ -38,25 +38,33 @@ class Doma::Database
     end
   end
 
-  # CLI callers still check all patterns against the resulting tags.
-  # Narrow candidates by mandatory literals and the OR group first.
-  # Skip exclusions here: a lapsed exclusion must not hide a live row.
-  # Keep a bind free for the listing/export cutoff. Short retry lists
-  # already have a selective path index, so retain the single-tag plan.
-  private def directory_scope(selector : TagSelector, include_expired : Bool, paths : Set(String)?, any_tags = nil)
-    includes = case selector
-               when Array  then selector
-               when String then [selector]
-               else             [] of String
-               end
-    literals = includes.reject { |name| TagGlob.pattern?(name) }
-    alternatives = any_tags || Set(String).new
-    count = literals.size + alternatives.size
-    if !paths && 0 < count < Sql::MAX_BINDS
-      return literal_scope(literals, [] of String, include_expired, alternatives)
-    end
+  # A broad OR group can cost more to materialize than a full listing.
+  # Probe only the tag index, stopping at a fixed number of bindings.
+  # The estimate only selects a plan. Even a zero estimate must run the
+  # real query, since another shell may commit between the two reads.
+  private def sparse_tags?(names : Array(String)) : Bool
+    @db.query_one?(<<-SQL, args: names, as: Int64).nil?
+      SELECT 1 FROM directory_tags
+      WHERE tag_id IN (SELECT id FROM tags WHERE name IN (#{Sql.placeholders_for(names.size)}))
+      LIMIT 1 OFFSET 4096
+      SQL
+  end
 
-    tag = literals.first? || includes.first?
+  # CLI callers recheck every selector against each complete entry.
+  # Use one small mandatory set as a prefilter, falling back to the
+  # original first pattern for broad filters. Bound the number of probes
+  # even for huge selector lists. A retry list already has a path index.
+  private def directory_scope(selector : TagSelector?, include_expired : Bool, paths : Set(String)?, any_tags = nil)
+    tag = selector.is_a?(Array) ? selector.first? : selector
+    unless paths
+      if any_tags && 0 < any_tags.size < Sql::MAX_BINDS && sparse_tags?(any_tags.to_a)
+        return literal_scope([] of String, [] of String, include_expired, any_tags)
+      end
+      if selector.is_a?(Array) && selector.size > 1
+        small = selector.first(4).find { |name| !TagGlob.pattern?(name) && sparse_tags?([name]) }
+        tag = small || tag
+      end
+    end
     return {"WHERE 0", [] of String} if paths && paths.empty?
     args = tag ? [tag] : [] of String
     scope = ""
@@ -191,7 +199,7 @@ class Doma::Database
   # Include lapsed tags so the caller can derive both the visible rows and
   # the expiry footer from the same snapshot. IN prevents duplicate rows
   # when a glob matches more than one tag on the same directory.
-  def each_listing(tag : TagSelector = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, active_at : Int64? = nil, any_tags : Set(String)? = nil, &)
+  def each_listing(tag : TagSelector? = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, active_at : Int64? = nil, any_tags : Set(String)? = nil, &)
     # Leave a bind for the cutoff even with a full retry set.
     scope, args = directory_scope(tag, true, paths, any_tags)
     if active_at && args.size == Sql::MAX_BINDS
@@ -244,7 +252,7 @@ class Doma::Database
   # A single SQLite statement gives export a consistent view of tags
   # and deadlines even when another shell re-tags a directory mid-read.
   # Filter on the join so untagged and fully expired paths survive.
-  def each_snapshot_row(tag : TagSelector = nil, &)
+  def each_snapshot_row(tag : TagSelector? = nil, &)
     # Use the tag index to narrow candidates before decoding every path.
     # The join below applies one cutoff to all tags, including this one.
     scope, args = directory_scope(tag, true, nil)

@@ -205,10 +205,12 @@ describe "Entry candidate filtering" do
       db.add("/scope/b", %w[z b], validate_path: false)
       db.add("/scope/c", %w[a b], validate_path: false)
       entries = [] of Doma::Entry
-      db.each_listing(%w[z z b], any_tags: Set{"a", "y"}, active_at: 10_i64) { |e| entries << e }
+      db.each_listing(%w[z z b], any_tags: Set{"a", "y"}, active_at: 10_i64) do |entry|
+        entries << entry if Doma::TagGlob.satisfy?(entry.tags, %w[z z b], [] of String, Set{"a", "y"})
+      end
       entries.map(&.path).should eq(["/scope/a"])
       entries.first.tags.should eq(%w[a b y z])
-      entries.first.expirations.not_nil!.to_a.should eq([{"a", 20_i64}, {"b", 20_i64}, {"y", 30_i64}, {"z", 30_i64}])
+      entries.first.expirations.try(&.to_a).should eq([{"a", 20_i64}, {"b", 20_i64}, {"y", 30_i64}, {"z", 30_i64}])
     end
   end
 
