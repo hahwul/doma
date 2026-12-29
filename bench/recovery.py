@@ -151,9 +151,16 @@ def check_trash_memory(binary, env, home):
     # Appending a snapshot also scans the existing file for expired rows.
     subprocess.run([binary, "rm", home / "repo-02", "-y"], env=env, check=True,
                    stdout=subprocess.DEVNULL, timeout=15)
+    # Bare restore must select the latest append without collecting
+    # or sorting the 100k unrelated entries. Verify the committed row.
+    subprocess.run([binary, "trash", "restore"], env=env, check=True,
+                   stdout=subprocess.DEVNULL, timeout=15)
+    with sqlite3.connect(env["DOMA_DB"]) as conn:
+        assert conn.execute("SELECT 1 FROM directories WHERE path=?",
+                            (str(home / "repo-02"),)).fetchone()
     result = subprocess.run([binary, "trash", "empty", "--json", "-y"], env=env,
                             check=True, capture_output=True, timeout=15)
-    assert json.loads(result.stdout) == {"purged": size + 1}
+    assert json.loads(result.stdout) == {"purged": size}
     peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
     print(f"Peak child RSS through scans of 100k trash records: {peak:.1f} MiB")
     assert peak < 64, "trash scan retained the entire file in memory"

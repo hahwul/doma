@@ -125,8 +125,7 @@ module Doma::CLI
           # Bare `doma trash restore` = undo the most recent deletion,
           # the overwhelmingly common "I just rm'd the wrong thing" case
           # (no need to `trash list`, copy a hex id, and retype it).
-          # entries() is newest-first, so the head is the last thing rm'd.
-          Doma::Trash.entries.first? || raise Doma::NotFoundError.new("trash is empty — nothing to restore")
+          Doma::Trash.newest || raise Doma::NotFoundError.new("trash is empty — nothing to restore")
         else
           prefix = positional.first.downcase
           unless prefix.matches?(/\A[0-9a-f]+\z/)

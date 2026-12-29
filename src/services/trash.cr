@@ -138,6 +138,25 @@ module Doma
       kept.reverse!.sort! { |a, b| b.deleted_at <=> a.deleted_at }
     end
 
+    # A bare restore needs just the newest recoverable entry. Equal
+    # timestamps prefer the last append, even in an out-of-order file.
+    def newest : Entry?
+      with_lock do
+        cutoff = Time.utc.to_unix - DEFAULT_RETENTION_SECONDS
+        expired = false
+        latest = nil
+        each_entry do |entry|
+          if entry.deleted_at < cutoff
+            expired = true
+          elsif !(prior = latest) || entry.deleted_at >= prior.deleted_at
+            latest = entry
+          end
+        end
+        remove_by_age!(...cutoff) if expired
+        latest
+      end
+    end
+
     def find_by_path(path : String) : Entry?
       latest = nil
       each_recoverable do |entry|
@@ -174,12 +193,11 @@ module Doma
     # into the live row (like `move`'s collision path).
     def restore!(db : Doma::Database, entry : Entry, *, merge : Bool = false) : Bool
       with_lock do
-        remaining = read_all
-        index = remaining.rindex(entry)
-        unless index && entry.deleted_at >= Time.utc.to_unix - DEFAULT_RETENTION_SECONDS
+        span, count = locate_last { |candidate| candidate == entry }
+        unless span && entry.deleted_at >= Time.utc.to_unix - DEFAULT_RETENTION_SECONDS
           raise NotFoundError.new("trash entry is no longer available: #{entry.path}")
         end
-        journal = Journal.new(Journal.current(db), restored: entry, count: remaining.size)
+        journal = Journal.new(Journal.current(db), restored: entry, count: count)
         now = Time.utc.to_unix
         merged = false
         db.transaction do |cnn|
@@ -214,8 +232,7 @@ module Doma
           journal.prepare(cnn)
         end
 
-        remaining.delete_at(index)
-        rewrite!(remaining)
+        remove_record!(span, count)
         File.delete(Journal.path)
         merged
       end
@@ -311,10 +328,35 @@ module Doma
       remove_by_age!(...cutoff)
     end
 
-    private def read_all : Array(Entry)
-      entries = [] of Entry
-      each_entry { |entry| entries << entry }
-      entries
+    # Count valid entries for the recovery journal, but locate the
+    # last match by byte offset so unrelated records need no storage.
+    private def locate_last(&)
+      span = nil
+      count = 0
+      each_entry do |entry, line, offset|
+        count += 1
+        span = offset...(offset + line.bytesize) if yield entry
+      end
+      {span, count}
+    end
+
+    # The same lock covers the scan and replacement. Copy both sides
+    # verbatim, including fields written by newer versions.
+    private def remove_record!(span : Range(Int64, Int64), count : Int32)
+      path = file_path
+      return File.delete?(path) if count == 1
+      AtomicFile.write(path) do |output|
+        File.open(path) do |source|
+          size = source.size
+          if size < span.end || IO.copy(source, output, span.begin) != span.begin
+            raise ConfigError.new("trash changed during rewrite")
+          end
+          source.seek(span.end)
+          unless IO.copy(source, output) == size - span.end
+            raise ConfigError.new("trash changed during rewrite")
+          end
+        end
+      end
     end
 
     # Caller holds the trash lock. Keep parser errors separate from
@@ -322,15 +364,18 @@ module Doma
     private def each_entry(&)
       path = file_path
       return unless File.exists?(path)
-      File.each_line(path) do |line|
-        next if line.strip.empty?
+      offset = 0_i64
+      File.each_line(path, chomp: false) do |line|
+        start = offset
+        offset += line.bytesize
+        next if line.blank?
         entry = begin
           Entry.from_json(line)
         rescue JSON::Error
           Doma::Logger.debug "trash: skipping malformed line in #{path}"
           next
         end
-        yield entry, line
+        yield entry, line, start
       end
     end
 
@@ -352,7 +397,7 @@ module Doma
       if kept
         AtomicFile.write(file_path) do |io|
           each_entry do |entry, line|
-            io.puts line unless window.includes?(entry.deleted_at)
+            io.puts line.chomp unless window.includes?(entry.deleted_at)
           end
         end
       else
@@ -384,13 +429,10 @@ module Doma
     # the same second write identical lines, and the loser's `discard!`
     # must not take the winner's snapshot with it.
     private def remove_from_file!(target : Entry)
-      remaining = read_all
-      i = remaining.rindex do |e|
+      span, count = locate_last do |e|
         e.deleted_at == target.deleted_at && e.short_id == target.short_id && e.path == target.path
       end
-      return unless i
-      remaining.delete_at(i)
-      rewrite!(remaining)
+      remove_record!(span, count) if span
     end
   end
 end

@@ -59,12 +59,11 @@ module Doma::Trash
     journal = Journal.from_json(File.read(Journal.path))
     if journal.committed?(db)
       if entry = journal.restored
-        remaining = read_all
-        if remaining.size == journal.count
-          index = remaining.rindex(entry) || raise ConfigError.new("pending restore no longer matches trash")
-          remaining.delete_at(index)
-          rewrite!(remaining)
-        elsif remaining.size != journal.count - 1
+        span, count = locate_last { |candidate| candidate == entry }
+        if count == journal.count
+          raise ConfigError.new("pending restore no longer matches trash") unless span
+          remove_record!(span, count)
+        elsif count != journal.count - 1
           raise ConfigError.new("trash changed during pending restore")
         end
       end
