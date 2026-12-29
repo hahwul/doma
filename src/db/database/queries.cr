@@ -105,13 +105,15 @@ class Doma::Database
   def each_grouped_path(include_expired : Bool, includes = [] of String, excludes = [] of String, *, any_tags = Set(String).new, &)
     scope, args = literal_scope(includes, excludes, include_expired, any_tags)
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
+    # A scalar minimum avoids grouping the entire join. SQLite sorts
+    # blobs after every text value, so X'' puts untagged rows last.
     @db.query_each(<<-SQL, args: args) do |row|
       SELECT d.path FROM directories d
-      LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry}
-      LEFT JOIN tags t ON t.id = dt.tag_id
       #{scope}
-      GROUP BY d.id
-      ORDER BY MIN(t.name) IS NULL, MIN(t.name), d.path
+      ORDER BY COALESCE((
+        SELECT MIN(t.name) FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id
+        WHERE dt.directory_id = d.id#{expiry}
+      ), X''), d.path
       SQL
       yield row.read(String)
     end
@@ -136,8 +138,19 @@ class Doma::Database
     tags = includes.uniq
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
     predicates = [] of String
-    unless tags.empty?
-      group = tags.size == 1 ? "" : " GROUP BY dt.directory_id HAVING COUNT(*) = #{tags.size}"
+    joins = ""
+    # The unique (directory_id, tag_id) key makes each literal join
+    # one-to-one. Keep large intersections on the grouped plan so the
+    # number of tables never approaches SQLite's join limit.
+    if tags.size <= 2
+      tags.size.times do |i|
+        binding = "binding#{i}"
+        live = include_expired ? "" : " AND (#{binding}.expires_at IS NULL OR #{binding}.expires_at > #{NOW_EPOCH})"
+        joins += " JOIN directory_tags #{binding} ON #{binding}.directory_id = d.id " \
+                 "AND #{binding}.tag_id = (SELECT id FROM tags WHERE name = ?)#{live}"
+      end
+    else
+      group = " GROUP BY dt.directory_id HAVING COUNT(*) = #{tags.size}"
       predicates << "d.id IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
                     "WHERE t.name IN (#{Sql.placeholders_for(tags.size)})#{expiry}#{group})"
     end
@@ -152,7 +165,7 @@ class Doma::Database
       args.concat(any_tags)
     end
     scope = predicates.empty? ? "" : "WHERE #{predicates.join(" AND ")}"
-    {scope, args}
+    {joins + " " + scope, args}
   end
 
   # Include lapsed tags so the caller can derive both the visible rows and
