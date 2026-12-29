@@ -156,12 +156,13 @@ module Doma::CLI
         raise Doma::Error.new("git executable not found on PATH",
           hint: "#{branch ? "--branch" : selectors.first} shells out to git; install it or put it on your PATH")
       end
+      dirty = selectors.includes?("@dirty")
       hits = Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |entry|
-        status = Doma::GitStatus.probe(entry.path) if branch
+        status = Doma::GitStatus.probe_selector(entry.path, dirty: dirty) if branch
         next false if status && status.branch != branch
         selectors.all? do |name|
           member = if predicate = STATUS_SETS[name]?
-                     status ||= Doma::GitStatus.probe(entry.path)
+                     status ||= Doma::GitStatus.probe_selector(entry.path, dirty: dirty)
                      predicate.call(status)
                    else
                      (Doma::GitStatus.commits_since_tag(entry.path) || 0) > 0
