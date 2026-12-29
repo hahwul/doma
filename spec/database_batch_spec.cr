@@ -196,3 +196,33 @@ describe "Literal path projections" do
     end
   end
 end
+
+describe "Entry candidate filtering" do
+  it "keeps the full ordered tag snapshot and deadlines when narrowing by literals" do
+    with_temp_db do |db|
+      db.add("/scope/a", %w[z y], validate_path: false, expires_at: 30_i64)
+      db.add("/scope/a", %w[b a], validate_path: false, expires_at: 20_i64)
+      db.add("/scope/b", %w[z b], validate_path: false)
+      db.add("/scope/c", %w[a b], validate_path: false)
+      entries = [] of Doma::Entry
+      db.each_listing(%w[z z b], any_tags: Set{"a", "y"}, active_at: 10_i64) { |e| entries << e }
+      entries.map(&.path).should eq(["/scope/a"])
+      entries.first.tags.should eq(%w[a b y z])
+      entries.first.expirations.not_nil!.to_a.should eq([{"a", 20_i64}, {"b", 20_i64}, {"y", 30_i64}, {"z", 30_i64}])
+    end
+  end
+
+  it "checks oversized OR groups and scoped retries against the final tags" do
+    with_temp_db do |db|
+      db.add("/scope/a", %w[work api], validate_path: false)
+      db.add("/scope/b", %w[work], validate_path: false)
+      alternatives = Array.new(Doma::Sql::MAX_BINDS) { |i| "other#{i}" }.to_set
+      alternatives << "api"
+      entries = Doma::CLI::SweepArgs.select(db, ["work"], Array(String).new, Doma::Database::SortBy::Path, any_tags: alternatives)
+      entries.map(&.path).should eq(["/scope/a"])
+      Doma::LastRun.save(%w[/scope/a /scope/b])
+      entries = Doma::CLI::SweepArgs.select(db, %w[@failed w* api], Array(String).new, Doma::Database::SortBy::Path)
+      entries.map(&.path).should eq(["/scope/a"])
+    end
+  end
+end

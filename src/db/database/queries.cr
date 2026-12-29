@@ -6,6 +6,8 @@
 class Doma::Database
   # ---------- Queries ----------
 
+  alias TagSelector = String | Array(String) | Nil
+
   enum SortBy
     Path
     Recent # most-recently-used first
@@ -23,9 +25,9 @@ class Doma::Database
 
   # Narrow to unique directory ids before collecting their tags. A glob
   # matching several tags must only hydrate each directory once.
-  def each_directory(tag : String? = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false, paths : Set(String)? = nil, &)
+  def each_directory(tag : TagSelector = nil, *, sort : SortBy = SortBy::Path, include_expired : Bool = false, paths : Set(String)? = nil, any_tags : Set(String)? = nil, &)
     tag_select = include_expired ? TAGS_GROUP_CONCAT_ALL : TAGS_GROUP_CONCAT_ACTIVE
-    scope, args = directory_scope(tag, include_expired, paths)
+    scope, args = directory_scope(tag, include_expired, paths, any_tags)
     @db.query_each(<<-SQL, args: args) do |row|
       SELECT #{ENTRY_COLUMNS}, #{tag_select}
       FROM directories d
@@ -36,7 +38,25 @@ class Doma::Database
     end
   end
 
-  private def directory_scope(tag : String?, include_expired : Bool, paths : Set(String)?)
+  # CLI callers still check all patterns against the resulting tags.
+  # Narrow candidates by mandatory literals and the OR group first.
+  # Skip exclusions here: a lapsed exclusion must not hide a live row.
+  # Keep a bind free for the listing/export cutoff. Short retry lists
+  # already have a selective path index, so retain the single-tag plan.
+  private def directory_scope(selector : TagSelector, include_expired : Bool, paths : Set(String)?, any_tags = nil)
+    includes = case selector
+               when Array  then selector
+               when String then [selector]
+               else             [] of String
+               end
+    literals = includes.reject { |name| TagGlob.pattern?(name) }
+    alternatives = any_tags || Set(String).new
+    count = literals.size + alternatives.size
+    if !paths && 0 < count < Sql::MAX_BINDS
+      return literal_scope(literals, [] of String, include_expired, alternatives)
+    end
+
+    tag = literals.first? || includes.first?
     return {"WHERE 0", [] of String} if paths && paths.empty?
     args = tag ? [tag] : [] of String
     scope = ""
@@ -171,9 +191,9 @@ class Doma::Database
   # Include lapsed tags so the caller can derive both the visible rows and
   # the expiry footer from the same snapshot. IN prevents duplicate rows
   # when a glob matches more than one tag on the same directory.
-  def each_listing(tag : String? = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, active_at : Int64? = nil, &)
+  def each_listing(tag : TagSelector = nil, sort : SortBy = SortBy::Path, *, paths : Set(String)? = nil, active_at : Int64? = nil, any_tags : Set(String)? = nil, &)
     # Leave a bind for the cutoff even with a full retry set.
-    scope, args = directory_scope(tag, true, paths)
+    scope, args = directory_scope(tag, true, paths, any_tags)
     if active_at && args.size == Sql::MAX_BINDS
       return each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry.active_at(active_at) }
     end
@@ -193,12 +213,12 @@ class Doma::Database
       LEFT JOIN directory_tags dt ON dt.directory_id = d.id#{expiry_filter}
       LEFT JOIN tags t ON t.id = dt.tag_id
       #{scope}
-      #{order}, t.name
+      #{order}
       SQL
       id, tag, expiry = row.read(Int64, String?, Int64?)
       entry = current
       unless entry && entry.id == id
-        yield entry if entry
+        yield sort_tags(entry) if entry
         short_id, path, base, created, used = row.read(String, String, String, Int64, Int64)
         entry = Entry.new(id, short_id, path, base, [] of String, created, used)
       end
@@ -208,13 +228,23 @@ class Doma::Database
       end
       current = entry
     end
-    current.try { |entry| yield entry }
+    current.try { |entry| yield sort_tags(entry) }
+  end
+
+  # Sort one directory at a time. Adding t.name to ORDER BY makes
+  # SQLite sort repeated directory metadata for every association.
+  private def sort_tags(entry : Entry) : Entry
+    entry.tags.sort!
+    if (deadlines = entry.expirations) && deadlines.size > 1
+      entry.expirations = deadlines.keys.sort!.to_h { |name| {name, deadlines[name]} }
+    end
+    entry
   end
 
   # A single SQLite statement gives export a consistent view of tags
   # and deadlines even when another shell re-tags a directory mid-read.
   # Filter on the join so untagged and fully expired paths survive.
-  def each_snapshot_row(tag : String? = nil, &)
+  def each_snapshot_row(tag : TagSelector = nil, &)
     # Use the tag index to narrow candidates before decoding every path.
     # The join below applies one cutoff to all tags, including this one.
     scope, args = directory_scope(tag, true, nil)

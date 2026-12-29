@@ -203,7 +203,7 @@ module Doma::CLI
           JSON.build(STDOUT) do |json|
             json.array do
               cutoff = include_expired ? nil : now
-              db.each_listing(tag_in.first?, by, paths: failed.scope, active_at: cutoff) do |entry|
+              db.each_listing(tag_in, by, any_tags: any_tags, paths: failed.scope, active_at: cutoff) do |entry|
                 next unless failed.matches?(entry.path)
                 write_row(json, entry, check_existence) if filter.matches?(entry)
               end
@@ -224,7 +224,7 @@ module Doma::CLI
         count_missing = !paths_only && !json_mode && !check_existence && !Doma::Logger.quiet?
         color = !json_mode && !paths_only && Doma::Logger.color_enabled?
         cutoff = now unless count_hidden || include_expired
-        db.each_listing(tag_in.first?, by, paths: failed.scope, active_at: cutoff) do |row|
+        db.each_listing(tag_in, by, any_tags: any_tags, paths: failed.scope, active_at: cutoff) do |row|
           next unless failed.matches?(row.path)
           entry = count_hidden ? row.active_at(now) : row
           matches = filter.matches?(entry)
@@ -413,7 +413,7 @@ module Doma::CLI
       # --query that eliminated every candidate.
       term = pick_query.try { |query| Doma::TUI::Query::Substring.new(query) }
       candidates = matched = false
-      db.each_directory(filter.includes.first?, sort: by, include_expired: include_expired) do |entry|
+      db.each_directory(filter.includes, any_tags: filter.any_tags, sort: by, include_expired: include_expired) do |entry|
         next unless filter.matches?(entry)
         candidates = true
         next if term && !term.matches?(entry)

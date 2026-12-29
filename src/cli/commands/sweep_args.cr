@@ -118,7 +118,7 @@ module Doma::CLI
     end
 
     # Entries carrying a match for every include and none for any exclude.
-    # The first tag include (if any) narrows the SQL read; TagGlob then
+    # Literal includes narrow the SQL read. TagGlob then
     # applies the strict shell-glob rules to every pattern, and `@sets`
     # narrow what's left.
     def self.select(db : Doma::Database, includes : Array(String), excludes : Array(String),
@@ -127,7 +127,7 @@ module Doma::CLI
       excludes, set_ex = split_sets(excludes)
       failed = FailedFilter.new(set_in, set_ex)
       entries = [] of Doma::Entry
-      db.each_directory(includes.first?, sort: sort, paths: failed.scope) do |entry|
+      db.each_directory(includes, any_tags: any_tags, sort: sort, paths: failed.scope) do |entry|
         next unless failed.matches?(entry.path)
         entries << entry if Doma::TagGlob.satisfy?(entry.tags, includes, excludes, any_tags)
       end
