@@ -120,8 +120,10 @@ module Doma::CLI
       # Commit age is a second git call, so only for the rows that survived.
       # (`jobs` is captured by the option block, so it needs a local to narrow.)
       j = jobs
-      states = Doma::Parallel.map(states, j || Doma::Parallel.default_jobs) do |s|
-        s.status.git ? s.copy_with(committed_at: Doma::GitStatus.last_commit_at(s.entry.path)) : s
+      if states.any?(&.status.git)
+        Doma::Parallel.map!(states, j || Doma::Parallel.default_jobs) do |s|
+          s.status.git ? s.copy_with(committed_at: Doma::GitStatus.last_commit_at(s.entry.path)) : s
+        end
       end
 
       if json_mode

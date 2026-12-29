@@ -46,8 +46,25 @@ module Doma
       size = items.size
       return [] of U if size == 0
 
-      cap = jobs.clamp(1, size)
       slots = Array(U?).new(size, nil)
+      each_index(size, jobs) { |i| slots[i] = block.call(items[i]) }
+
+      # Every slot was written before its `done` signal, so the cast is
+      # total; it only re-narrows `U?` back to `U` (and stays correct even
+      # when `U` is itself nilable).
+      Array(U).new(size) { |i| slots[i].as(U) }
+    end
+
+    # Each worker owns a distinct slot. The array must stay the same
+    # size throughout and can be partially updated if the block raises.
+    def map!(items : Array(T), jobs : Int32, &block : T -> T) : Array(T) forall T
+      each_index(items.size, jobs) { |i| items[i] = block.call(items[i]) }
+      items
+    end
+
+    private def each_index(size : Int32, jobs : Int32, &block : Int32 ->) : Nil
+      return if size.zero?
+      cap = jobs.clamp(1, size)
       cursor = Atomic(Int64).new(0_i64)
       # Each worker claims increasing indices, so only its first error
       # can win. Send one completion per worker, even on failure.
@@ -60,7 +77,7 @@ module Doma
               i = cursor.add(1_i64)
               break if i >= size
               begin
-                slots[i] = block.call(items[i])
+                block.call(i.to_i)
               rescue ex
                 failure ||= {i, ex}
               end
@@ -81,11 +98,6 @@ module Doma
       if failed = earliest
         raise failed[1]
       end
-
-      # Every slot was written before its `done` signal, so the cast is
-      # total; it only re-narrows `U?` back to `U` (and stays correct even
-      # when `U` is itself nilable).
-      Array(U).new(size) { |i| slots[i].as(U) }
     end
 
     # Runs `work` over every item with at most `jobs` concurrent fibers
@@ -108,28 +120,39 @@ module Doma
       cursor = Atomic(Int64).new(0_i64)
       # Carries {index, result, error}; exactly one of result/error is
       # set. Index lets the consumer recover the originating item even
-      # when items aren't unique.
-      results = Channel({Int32, U?, Exception?}).new(size)
+      # when items aren't unique. Bound completed work by the number
+      # of workers even if the consumer blocks on a slow pipe.
+      results = Channel({Int32, U?, Exception?}).new(cap)
 
       cap.times do
         spawn do
-          loop do
+          until results.closed?
             index = cursor.add(1_i64)
             break if index >= size
             i = index.to_i
-            begin
-              results.send({i, work.call(items[i]), nil})
+            message = begin
+              {i, work.call(items[i]), nil}
             rescue ex
-              results.send({i, nil, ex})
+              {i, nil, ex}
+            end
+            begin
+              results.send(message)
+            rescue Channel::ClosedError
+              break
             end
           end
         end
       end
 
-      size.times do
-        i, result, error = results.receive
-        raise error if error
-        yield items[i], result.as(U)
+      begin
+        size.times do
+          i, result, error = results.receive
+          raise error if error
+          yield items[i], result.as(U)
+        end
+      ensure
+        # Release blocked senders on a worker failure or early return.
+        results.close
       end
     end
   end

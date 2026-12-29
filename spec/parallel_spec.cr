@@ -112,3 +112,41 @@ describe Doma::Parallel do
     end
   end
 end
+
+describe "Bounded sweep storage" do
+  it "updates distinct slots in place even if the first worker finishes last" do
+    rows = [1, 2, 3, 4]
+    mapped = Doma::Parallel.map!(rows, 2) do |i|
+      Fiber.yield if i == 1
+      i * 10
+    end
+    mapped.same?(rows).should be_true
+    mapped.should eq([10, 20, 30, 40])
+    Doma::Parallel.map!([] of Int32, 0) { |i| i }.should be_empty
+  end
+
+  it "limits work ahead of a slow consumer and releases workers after a break" do
+    started = 0
+    Doma::Parallel.each_completed((1..1000).to_a, 2, ->(i : Int32) {
+      started += 1
+      i
+    }) do |_, _|
+      Fiber.yield
+      # One delivered, at most two buffered and one pending per worker.
+      started.should be <= 5
+      break
+    end
+    at_break = started
+    5.times { Fiber.yield }
+    started.should eq(at_break)
+  end
+
+  it "propagates a consumer exception even with producers waiting to send" do
+    expect_raises(Exception, "consumer stopped") do
+      Doma::Parallel.each_completed((1..1000).to_a, 3, ->(i : Int32) { i }) do |_, _|
+        raise "consumer stopped"
+      end
+    end
+    Fiber.yield
+  end
+end
