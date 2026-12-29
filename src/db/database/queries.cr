@@ -164,6 +164,11 @@ class Doma::Database
 
   private def literal_scope(includes, excludes, include_expired, any_tags)
     tags = includes.uniq
+    # SQLite commonly drives the join from the first binding. Prefer
+    # the smaller set when just one of the two tags is widespread.
+    if tags.size == 2 && !sparse_tags?([tags.first]) && sparse_tags?([tags.last])
+      tags.reverse!
+    end
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
     predicates = [] of String
     joins = ""
