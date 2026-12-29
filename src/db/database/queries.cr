@@ -343,8 +343,8 @@ class Doma::Database
   end
 
   # Include all associations and their deadlines in a single read.
-  def find_entry(path : String) : Entry?
-    each_tagged_entry(@db, "WHERE d.path = ?", [path], "ORDER BY d.id") { |entry| return entry }
+  def find_entry(path : String, *, connection : DB::Connection? = nil) : Entry?
+    each_tagged_entry(connection || @db, "WHERE d.path = ?", [path], "ORDER BY d.id") { |entry| return entry }
     nil
   end
 

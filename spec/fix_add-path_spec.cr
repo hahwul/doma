@@ -190,3 +190,42 @@ describe "fix add-path" do
     expect_raises(Doma::ValidationError, "invalid duration") { Doma::Duration.parse_seconds!("٣d") }
   end
 end
+
+describe "Batch registration" do
+  it "keeps explicit tag precedence and IDs without rewriting unchanged bindings" do
+    with_ws do |home, ws|
+      args = ["add", ws, "-t", "ws,work,work", "--auto-tag", "--json"]
+      first = JSON.parse(doma(home, args)[:out]).as_a.first
+      first["tags"].as_a.map(&.as_s).should eq(%w[ws work])
+      first["derived_tags"].as_a.should be_empty
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        before = db.db.scalar("PRAGMA data_version")
+        result = doma(home, args)
+        result[:status].success?.should be_true
+        row = JSON.parse(result[:out]).as_a.first
+        row["unchanged"].as_bool.should be_true
+        row["short_id"].should eq(first["short_id"])
+        db.db.scalar("PRAGMA data_version").should eq(before)
+      end
+      timed = JSON.parse(doma(home, args + ["--tmp"])[:out]).as_a.first
+      timed["unchanged"].as_bool.should be_false
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        entry = db.find_entry(ws) || fail "expected an entry"
+        entry.expirations.try(&.keys).should eq(%w[work ws])
+      end
+    end
+  end
+
+  it "previews mixed batches without creating a database or assigning IDs" do
+    with_ws do |home, ws|
+      missing = File.join(ws, "missing")
+      result = doma(home, ["add", missing, ws, "-t", "work", "--dry-run", "--json"])
+      result[:status].exit_code.should eq(2)
+      rows = JSON.parse(result[:out]).as_a
+      rows.first["error"].as_s.should contain("not a directory")
+      rows.last["tags"].as_a.map(&.as_s).should eq(["work"])
+      rows.last["short_id"]?.should be_nil
+      File.exists?(File.join(home, "doma.db")).should be_false
+    end
+  end
+end
