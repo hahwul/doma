@@ -228,4 +228,45 @@ describe "Batch registration" do
       File.exists?(File.join(home, "doma.db")).should be_false
     end
   end
+
+  it "reports errors and repeated paths in input order across commits" do
+    with_ws do |home, ws|
+      paths = Array.new(66) do |i|
+        path = File.join(ws, "dir-#{i}")
+        Dir.mkdir(path) unless i == 62
+        path
+      end
+      paths[1] = paths[0]
+      paths[64] = paths[0]
+      result = doma(home, ["add", *paths, "-t", "work", "--json"])
+      result[:status].exit_code.should eq(2)
+      rows = JSON.parse(result[:out]).as_a
+      rows.map(&.["input"].as_s).should eq(paths)
+      rows[0]["unchanged"].as_bool.should be_false
+      rows[62]["error"].as_s.should contain("not a directory")
+      [1, 64].each do |i|
+        rows[i]["unchanged"].as_bool.should be_true
+        rows[i]["short_id"].should eq(rows[0]["short_id"])
+      end
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        db.directories.size.should eq(63)
+      end
+    end
+  end
+
+  it "rolls back a failed write batch without logging success" do
+    with_ws do |home, ws|
+      child = File.join(ws, "rejected")
+      Dir.mkdir(child)
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        db.db.exec("CREATE TRIGGER reject_path BEFORE INSERT ON directories WHEN NEW.basename = 'rejected' BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+      end
+      result = doma(home, ["add", ws, child, "-t", "work"])
+      result[:status].success?.should be_false
+      (result[:out] + result[:err]).should_not contain("added #{ws}")
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        db.directories.should be_empty
+      end
+    end
+  end
 end
