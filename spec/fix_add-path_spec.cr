@@ -190,3 +190,84 @@ describe "fix add-path" do
     expect_raises(Doma::ValidationError, "invalid duration") { Doma::Duration.parse_seconds!("٣d") }
   end
 end
+
+describe "Batch registration" do
+  it "keeps explicit tag precedence and IDs without rewriting unchanged bindings" do
+    with_ws do |home, ws|
+      args = ["add", ws, "-t", "ws,work,work", "--auto-tag", "--json"]
+      first = JSON.parse(doma(home, args)[:out]).as_a.first
+      first["tags"].as_a.map(&.as_s).should eq(%w[ws work])
+      first["derived_tags"].as_a.should be_empty
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        before = db.db.scalar("PRAGMA data_version")
+        result = doma(home, args)
+        result[:status].success?.should be_true
+        row = JSON.parse(result[:out]).as_a.first
+        row["unchanged"].as_bool.should be_true
+        row["short_id"].should eq(first["short_id"])
+        db.db.scalar("PRAGMA data_version").should eq(before)
+      end
+      timed = JSON.parse(doma(home, args + ["--tmp"])[:out]).as_a.first
+      timed["unchanged"].as_bool.should be_false
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        entry = db.find_entry(ws) || fail "expected an entry"
+        entry.expirations.try(&.keys).should eq(%w[work ws])
+      end
+    end
+  end
+
+  it "previews mixed batches without creating a database or assigning IDs" do
+    with_ws do |home, ws|
+      missing = File.join(ws, "missing")
+      result = doma(home, ["add", missing, ws, "-t", "work", "--dry-run", "--json"])
+      result[:status].exit_code.should eq(2)
+      rows = JSON.parse(result[:out]).as_a
+      rows.first["error"].as_s.should contain("not a directory")
+      rows.last["tags"].as_a.map(&.as_s).should eq(["work"])
+      rows.last["unchanged"].as_bool.should be_false
+      rows.last["short_id"]?.should be_nil
+      File.exists?(File.join(home, "doma.db")).should be_false
+    end
+  end
+
+  it "reports errors and repeated paths in input order across commits" do
+    with_ws do |home, ws|
+      paths = Array.new(66) do |i|
+        path = File.join(ws, "dir-#{i}")
+        Dir.mkdir(path) unless i == 62
+        path
+      end
+      paths[1] = paths[0]
+      paths[64] = paths[0]
+      result = doma(home, ["add", *paths, "-t", "work", "--json"])
+      result[:status].exit_code.should eq(2)
+      rows = JSON.parse(result[:out]).as_a
+      rows.map(&.["input"].as_s).should eq(paths)
+      rows[0]["unchanged"].as_bool.should be_false
+      rows[62]["error"].as_s.should contain("not a directory")
+      [1, 64].each do |i|
+        rows[i]["unchanged"].as_bool.should be_true
+        rows[i]["short_id"].should eq(rows[0]["short_id"])
+      end
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        db.directories.size.should eq(63)
+      end
+    end
+  end
+
+  it "rolls back a failed write batch without logging success" do
+    with_ws do |home, ws|
+      child = File.join(ws, "rejected")
+      Dir.mkdir(child)
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        db.db.exec("CREATE TRIGGER reject_path BEFORE INSERT ON directories WHEN NEW.basename = 'rejected' BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+      end
+      result = doma(home, ["add", ws, child, "-t", "work"])
+      result[:status].success?.should be_false
+      (result[:out] + result[:err]).should_not contain("added #{ws}")
+      Doma::Database.open(File.join(home, "doma.db")) do |db|
+        db.directories.should be_empty
+      end
+    end
+  end
+end

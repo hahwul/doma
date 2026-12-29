@@ -82,3 +82,42 @@ describe "Trash scans" do
     end
   end
 end
+
+describe "Streaming trash restore" do
+  it "selects the last newest record and prunes expired entries" do
+    with_temp_db do |_|
+      now = Time.utc.to_unix
+      expired = snapshot_at("abc0000", now - Doma::Trash::DEFAULT_RETENTION_SECONDS - 10)
+      first = snapshot_at("abc0001", now)
+      last = snapshot_at("abc0002", now)
+      older = snapshot_at("abc0003", now - 10)
+      Doma::Trash.add!([first, last, expired, older], prune: false)
+      Doma::Trash.newest.should eq(last)
+      File.read_lines(Doma::Trash.file_path).size.should eq(3)
+    end
+  end
+
+  it "copies survivors verbatim around the last matching duplicate" do
+    with_temp_db do |db|
+      now = Time.utc.to_unix
+      target = snapshot_at("abc0001", now)
+      other = snapshot_at("abc0002", now).to_json.sub("{", %({"extra":"한글",))
+      before = "#{target.to_json}\r\n\n{broken\n#{other}\r\n"
+      File.write(Doma::Trash.file_path, "#{before}#{target.to_json}\r\n#{other}")
+      Doma::Trash.restore!(db, target).should be_false
+      File.read(Doma::Trash.file_path).should eq(before + other)
+      db.directories.map(&.path).should eq(["/same"])
+    end
+  end
+
+  it "removes an unterminated final record after a multi-buffer prefix" do
+    with_temp_db do |db|
+      now = Time.utc.to_unix
+      target = snapshot_at("abc0001", now)
+      before = "#{snapshot_at("abc0002", now).to_json}\n" * 1000
+      File.write(Doma::Trash.file_path, before + target.to_json)
+      Doma::Trash.restore!(db, target).should be_false
+      File.read(Doma::Trash.file_path).should eq(before)
+    end
+  end
+end

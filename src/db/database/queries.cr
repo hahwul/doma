@@ -294,18 +294,24 @@ class Doma::Database
     names
   end
 
+  # Keep tags as the outer loop so SQLite can count matching bindings
+  # in index order without sorting the entire association table. Only
+  # tags with a live binding contribute to summaries and stats.
+  private LIVE_BINDINGS = <<-SQL
+    FROM tags t CROSS JOIN directory_tags dt
+    WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
+    SQL
+
   # Group by the unique name in output order. Only singletons need a
   # directory lookup, and only when hiding basename aliases. In that
   # branch dt.directory_id is unambiguous (one active association).
   def each_tag_summary(*, check_name : Bool = false, &)
-    basename = check_name ? "CASE WHEN COUNT(dt.directory_id) = 1 THEN " \
+    basename = check_name ? "CASE WHEN COUNT(*) = 1 THEN " \
                             "(SELECT basename FROM directories WHERE id = dt.directory_id) END" : "NULL"
     @db.query_each(<<-SQL) do |row|
-      SELECT t.name, COUNT(dt.directory_id) AS cnt, #{basename}
-      FROM tags t
-      LEFT JOIN directory_tags dt ON dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
+      SELECT t.name, COUNT(*) AS cnt, #{basename}
+      #{LIVE_BINDINGS}
       GROUP BY t.name
-      HAVING cnt > 0
       ORDER BY t.name
       SQL
       name, count, base = row.read(String, Int64, String?)
@@ -343,8 +349,8 @@ class Doma::Database
   end
 
   # Include all associations and their deadlines in a single read.
-  def find_entry(path : String) : Entry?
-    each_tagged_entry(@db, "WHERE d.path = ?", [path], "ORDER BY d.id") { |entry| return entry }
+  def find_entry(path : String, *, connection : DB::Connection? = nil) : Entry?
+    each_tagged_entry(connection || @db, "WHERE d.path = ?", [path], "ORDER BY d.id") { |entry| return entry }
     nil
   end
 
@@ -462,11 +468,9 @@ class Doma::Database
     # Count live bindings per tag first. Prefix rollups must happen
     # before LIMIT, and a bare tag stays separate from its descendants.
     counts = <<-SQL
-      SELECT t.name AS tag, COUNT(dt.directory_id) AS cnt
-      FROM tags t
-      LEFT JOIN directory_tags dt ON dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
+      SELECT t.name AS tag, COUNT(*) AS cnt
+      #{LIVE_BINDINGS}
       GROUP BY t.id
-      HAVING cnt > 0
       SQL
     if group_prefix
       counts = <<-SQL

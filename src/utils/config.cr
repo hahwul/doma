@@ -56,7 +56,9 @@ module Doma
     # error.
     def ensure_home!
       target = home
-      if File.file?(target)
+      info = File.info?(target)
+      return if info.try(&.directory?)
+      if info.try(&.file?)
         raise ConfigError.new(
           "DOMA_HOME points at a file, not a directory: #{target}"
         )
@@ -182,11 +184,10 @@ module Doma
     end
 
     def self.load(path : String) : Settings
-      return new unless File.exists?(path)
-      # `File.exists?` is true for directories too — `DOMA_CONFIG`
-      # pointing at one would otherwise surface as a raw EISDIR
-      # "internal error" from the read below.
-      unless File.file?(path)
+      info = File.info?(path)
+      return new unless info
+      # Reject a directory before the read would surface a raw EISDIR.
+      unless info.file?
         raise ConfigError.new("config path is not a file: #{path}")
       end
       node = config_document(File.read(path), path)

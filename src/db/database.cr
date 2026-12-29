@@ -37,13 +37,15 @@ module Doma
     getter db : DB::Database
 
     def self.open(path : String? = nil) : Database
-      target = path || Doma::Config.db_path
-      Doma::Config.ensure_home! if target == Doma::Config.db_path
+      configured = Doma::Config.db_path
+      target = path || configured
+      Doma::Config.ensure_home! if target == configured
 
       # Catch obvious misconfigurations up front so the user gets a
       # clean ConfigError instead of an empty-message
       # `DB::ConnectionRefused` from the SQLite layer.
-      if Dir.exists?(target)
+      info = File.info?(target)
+      if info.try(&.directory?)
         raise Doma::ConfigError.new("DOMA_DB points at a directory, not a file: #{target}")
       end
 
@@ -52,14 +54,14 @@ module Doma
       # SQLite happily opens the connection and then segfaults during
       # statement finalization once a write is attempted, so we surface
       # the failure here while we still have a clean stack.
-      if File.exists?(target)
+      if info
         unless File::Info.writable?(target)
           raise Doma::ConfigError.new("database file is not writable: #{target}")
         end
         # A non-SQLite file only surfaces as an opaque
         # `DB::ConnectionRefused`, which the retry loop below would
         # mistake for lock contention and spin on for ~2.5s.
-        unless sqlite_file?(target)
+        unless sqlite_file?(target, info.size)
           raise Doma::ConfigError.new("not a SQLite database: #{target}")
         end
         # WAL must create `-wal`/`-shm` next to the file; in a read-only
@@ -134,10 +136,10 @@ module Doma
     # Preview against the live database without changing its journal mode
     # or upgrading its schema. Only legacy files need an in-memory copy.
     private def self.open_preview(path : String) : Database
-      return open_memory unless File.exists?(path)
-      raise Doma::ConfigError.new("DOMA_DB points at a directory, not a file: #{path}") if Dir.exists?(path)
-      return open_memory if File.size(path).zero?
-      raise Doma::ConfigError.new("not a SQLite database: #{path}") unless sqlite_file?(path)
+      return open_memory unless info = File.info?(path)
+      raise Doma::ConfigError.new("DOMA_DB points at a directory, not a file: #{path}") if info.directory?
+      return open_memory if info.size.zero?
+      raise Doma::ConfigError.new("not a SQLite database: #{path}") unless sqlite_file?(path, info.size)
 
       source = DB.open("sqlite3://#{encoded_path(path)}?busy_timeout=5000&max_pool_size=1")
       source.exec("PRAGMA query_only=ON")
@@ -176,9 +178,10 @@ module Doma
     end
 
     # An empty file is fine — SQLite initializes it on first write.
-    private def self.sqlite_file?(path : String) : Bool
-      return true if File.size(path).zero?
-      File.open(path) { |f| f.read_string(Math.min(16, File.size(path)).to_i) } == "SQLite format 3\0"
+    private def self.sqlite_file?(path : String, size : Int64) : Bool
+      return true if size.zero?
+      return false if size < 16
+      File.open(path, &.read_string(16)) == "SQLite format 3\0"
     end
 
     private OPEN_MAX_ATTEMPTS = 25

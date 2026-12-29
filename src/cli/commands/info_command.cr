@@ -172,7 +172,7 @@ module Doma::CLI
     # registered; canonical_path is set in both cases (used by the
     # trash fallback and the not-found message).
     private def resolve_target(db : Doma::Database, raw : String) : {String, Doma::Entry?}
-      if !File.exists?(raw) && Doma::ShortIdResolver.looks_like?(raw) && !registered_path?(db, raw)
+      if Doma::ShortIdResolver.looks_like?(raw) && !File.exists?(raw) && !registered_path?(db, raw)
         path = Doma::ShortIdResolver.resolve(db, raw)
         # Non-resolving short_id-shaped input comes back as raw with no
         # entry so the caller can raise a clean "no entry with short_id"

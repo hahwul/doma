@@ -31,24 +31,34 @@ module Doma
 
       record Scored, entry : Entry, score : Int32, positions : Array(Int32)
 
-      # Keep the original recency list when the search box is empty.
-      # Only visible rows need a Scored wrapper in that case.
+      # Tag and ID filters preserve recency with no highlights. Retain
+      # only matching indices and wrap rows as they become visible.
       struct Results
         include Indexable(Scored)
         @scores : Array(Scored)?
+        @indices : Array(Int32)?
 
         def initialize(@entries : Array(Entry), query : String)
-          @scores = Query.filter(@entries, Query.parse(query)) unless query.empty?
+          return if query.empty?
+          parsed = Query.parse(query)
+          if parsed.terms.empty?
+            indices = [] of Int32
+            Query.each_candidate(@entries, parsed) { |_, i| indices << i }
+            @indices = indices
+          else
+            @scores = Query.filter(@entries, parsed)
+          end
         end
 
         def size : Int32
-          @scores.try(&.size) || @entries.size
+          @scores.try(&.size) || @indices.try(&.size) || @entries.size
         end
 
         def unsafe_fetch(index : Int) : Scored
           if scores = @scores
             scores.unsafe_fetch(index)
           else
+            index = @indices.try(&.unsafe_fetch(index)) || index
             Scored.new(@entries.unsafe_fetch(index), 0, [] of Int32)
           end
         end
@@ -87,12 +97,8 @@ module Doma
         # ownership of the buffer only when a match survives.
         positions = [] of Int32
 
-        has_tags = !parsed.tag_includes.empty? || !parsed.tag_excludes.empty?
         needs_sort = false
-        entries.each do |entry|
-          next if has_tags && !TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
-          next unless id_satisfy?(entry, parsed)
-
+        each_candidate(entries, parsed) do |entry|
           if patterns.empty?
             scored << Scored.new(entry, 0, [] of Int32)
             next
@@ -110,6 +116,15 @@ module Doma
         # Ties and already ranked rows keep the incoming recency order.
         scored.sort! { |a, b| b.score <=> a.score } if needs_sort
         scored
+      end
+
+      def each_candidate(entries : Array(Entry), parsed : Parsed, &)
+        has_tags = !parsed.tag_includes.empty? || !parsed.tag_excludes.empty?
+        entries.each_with_index do |entry, index|
+          next unless id_satisfy?(entry, parsed)
+          next if has_tags && !TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
+          yield entry, index
+        end
       end
 
       # Case-insensitive substring match on the path or the `#tag` list —

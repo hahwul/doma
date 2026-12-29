@@ -15,6 +15,19 @@ module Doma::CLI
   class AddCommand
     private alias JsonRow = Hash(String, String | Bool | Int64 | Array(String))
 
+    # Bound writer lock duration and the number of pending results.
+    private WRITE_BATCH = 64
+
+    private class Registration
+      getter path : String, user_tags : Array(String), derived : Array(String), tags : Array(String)
+      property short_id : String?
+      property? unchanged = false
+
+      def initialize(@path, @user_tags, @derived)
+        @tags = @user_tags + @derived
+      end
+    end
+
     def run(args : Array(String))
       raw_tags = [] of String
       auto_basename : Bool? = nil
@@ -69,14 +82,14 @@ module Doma::CLI
       # doma add -t crystal` with no path argument should Just Work.
       positional << "." if positional.empty?
 
-      cfg = Doma::Settings.current
+      auto_tag = Doma::Settings.current.auto_tag
       # `!!` collapses `Bool?` into a real `Bool` after the nil check —
       # Crystal's type inference doesn't always narrow through ternaries on
       # ivars/closures, and the nilable type leaks into method signatures
       # otherwise.
-      use_basename : Bool = auto_basename.nil? ? cfg.auto_tag.basename : !!auto_basename
-      use_git : Bool = auto_git.nil? ? cfg.auto_tag.git : !!auto_git
-      use_project : Bool = auto_project.nil? ? cfg.auto_tag.project : !!auto_project
+      use_basename : Bool = auto_basename.nil? ? auto_tag.basename : !!auto_basename
+      use_git : Bool = auto_git.nil? ? auto_tag.git : !!auto_git
+      use_project : Bool = auto_project.nil? ? auto_tag.project : !!auto_project
 
       # `-r` swaps each root for the repos under it, then the batch runs as
       # if those paths had been typed. Every root is scanned before
@@ -105,139 +118,117 @@ module Doma::CLI
       # config-on auto-tagging, which is meant to be magic.
       git_explicit = auto_git == true
 
-      # Consult an existing database for a preview. A first-time preview
-      # can treat a missing database as empty without creating one.
-      if dry_run
-        db_path = Doma::Config.db_path
-        preview_db = Doma::Database.open(db_path) if File.exists?(db_path)
+      # Validate lazily to preserve the path-first error for each input.
+      # Successful validation is shared across the entire batch.
+      validated = nil
+      with_registry(dry_run) do |db|
         results = [] of JsonRow
-        failures = begin
-          process_each(positional, json_mode ? results : nil) do |path|
-            short_id_redirect_hint(preview_db, path)
+        failures = 0
+        positional.each_slice(WRITE_BATCH) do |paths|
+          # Do filesystem checks, Git probes and trash lookups before
+          # taking the SQLite writer lock. Retain input order on errors.
+          batch = paths.map do |path|
+            short_id_redirect_hint(db, path)
             abs = Doma::Validator.path!(path)
-            user_tags = Doma::Validator.tags!(raw_tags)
+            user_tags = validated ||= Doma::Validator.tags!(raw_tags)
             derived = derive_tags(abs, use_basename, use_git, git_explicit, use_project) - user_tags
-            applied = (user_tags + derived).uniq
-            unchanged = preview_db.try { |db| plan(db, abs, user_tags, derived, expires_at)[1] } || false
-            summary = summarize(user_tags, derived, ttl_label)
-            if json_mode
-              results << JsonRow{
-                "input"        => path,
-                "path"         => abs,
-                "tags"         => applied,
-                "derived_tags" => derived,
-                "dry_run"      => true,
-                "unchanged"    => unchanged,
-              }
-            elsif unchanged
-              Doma::Logger.info "[dry-run] no change: #{abs} #{summary}"
-            else
-              Doma::Logger.info "[dry-run] would add #{abs} #{summary}"
-            end
-          end
-        ensure
-          preview_db.try &.close
-        end
-        puts results.to_json if json_mode
-        exit 2 if failures > 0
-        return
-      end
-
-      Doma::Database.open do |db|
-        results = [] of JsonRow
-        failures = process_each(positional, json_mode ? results : nil) do |path|
-          # Catch the common "user pasted a `list` short_id into `add`"
-          # mistake before path validation. Without this, `add c6b7d5d`
-          # tries to canonicalize `<cwd>/c6b7d5d` and fails with a "not
-          # a directory" error that looks like a real disk problem,
-          # when the input was actually meant for `rm` or
-          # `trash restore`.
-          short_id_redirect_hint(db, path)
-
-          abs = Doma::Validator.path!(path)
-
-          # User-supplied tags must validate strictly; auto-derived tags
-          # (basename, git remote) flow through `sanitize_tag` so a repo
-          # named `.dotfiles` doesn't blow up the whole `add`.
-          user_tags = Doma::Validator.tags!(raw_tags)
-          derived = derive_tags(abs, use_basename, use_git, git_explicit, use_project) - user_tags
-          applied = (user_tags + derived).uniq
-
-          prev_info, unchanged = plan(db, abs, user_tags, derived, expires_at)
-
-          # The TTL is for the tags the user named; derived tags are
-          # written permanent (which also clears a stale TTL on one).
-          # One transaction so both land or neither.
-          db.transaction do |cnn|
-            db.add_tx(cnn, abs, user_tags, validate_path: false, expires_at: expires_at)
-            db.add_tx(cnn, abs, derived, validate_path: false)
+            Registration.new(abs, user_tags, derived)
+          rescue ex : Doma::ValidationError
+            ex
           end
 
-          summary = summarize(user_tags, derived, ttl_label)
+          apply_batch(db, batch, expires_at, dry_run) if db && batch.any?(Registration)
 
-          if json_mode
-            short_id = short_id_after_add(db, abs, prev_info)
-            row = JsonRow{
-              "input"        => path,
-              "path"         => abs,
-              "short_id"     => short_id,
-              "tags"         => applied,
-              "derived_tags" => derived,
-              "unchanged"    => unchanged,
-              "dry_run"      => false,
-            }
-            # `expires_at` covers the user tags only; `derived_tags` are permanent.
-            expires_at.try { |exp| row["expires_at"] = exp }
-            results << row
-          else
-            if unchanged
-              Doma::Logger.info "· no change: #{abs} #{summary}"
-            else
-              short_id = short_id_after_add(db, abs, prev_info)
-              id_suffix = short_id.empty? ? "" : " (id: #{short_id})"
-              Doma::Logger.success "added #{abs} #{summary}#{id_suffix}"
+          # Only report successful writes after the transaction commits.
+          batch.each_with_index do |item, index|
+            path = paths[index]
+            if item.is_a?(Doma::ValidationError)
+              failures += 1
+              report_error(path, item, positional.size, json_mode ? results : nil)
+            elsif json_mode
+              row = JsonRow{"input" => path, "path" => item.path}
+              item.short_id.try { |id| row["short_id"] = id }
+              row["tags"] = item.tags
+              row["derived_tags"] = item.derived
+              if dry_run
+                row["dry_run"] = true
+                row["unchanged"] = item.unchanged?
+              else
+                row["unchanged"] = item.unchanged?
+                row["dry_run"] = false
+                expires_at.try { |exp| row["expires_at"] = exp }
+              end
+              results << row
+            elsif !Doma::Logger.quiet?
+              summary = summarize(item.user_tags, item.derived, ttl_label)
+              if dry_run
+                action = item.unchanged? ? "no change:" : "would add"
+                Doma::Logger.info "[dry-run] #{action} #{item.path} #{summary}"
+              elsif item.unchanged?
+                Doma::Logger.info "· no change: #{item.path} #{summary}"
+              else
+                Doma::Logger.success "added #{item.path} #{summary} (id: #{item.short_id})"
+              end
             end
           end
         end
         if json_mode
-          puts results.to_json
+          results.to_json(STDOUT)
+          puts
         end
-        # Non-zero exit when at least one path failed, so scripts can tell.
-        # Successful paths are still committed — partial success is the
-        # right default for batch add.
         exit 2 if failures > 0
       end
     end
 
-    # Run the block once per path, catching ValidationError so a single
-    # bad input doesn't abort the rest of the batch. Returns the failure
-    # count so the caller can pick a non-zero exit code if needed.
-    # Hints attached to the error are surfaced on a follow-up line so
-    # pre-validation redirects (e.g. short_id paste → trash restore) can
-    # steer the user to the right command.
-    #
-    # When `json_results` is provided (non-nil), ValidationErrors are
-    # recorded as structured rows instead of (or in addition to) human
-    # error logging. This enables `add --json` to produce a complete
-    # array even on partial failure.
-    # An existing row keeps its short_id across a re-add; only a new row
-    # needs the lookup.
-    private def short_id_after_add(db : Doma::Database, abs : String, prev : Doma::Entry?) : String
-      prev.try(&.short_id) || db.find_entry(abs).try(&.short_id) || ""
+    # With no registry, every valid preview is a new registration.
+    # Avoid bootstrapping a temporary schema just to return no matches.
+    private def with_registry(preview : Bool, &)
+      if preview && !File.exists?(Doma::Config.db_path)
+        yield nil
+      else
+        Doma::Database.open(preview: preview) { |db| yield db }
+      end
     end
 
-    # Snapshot the pre-state so a re-add of an already-tagged path reads
-    # as "no change" instead of "added" (masking e.g. an accidental re-run
-    # in a script). Returns {prev entry, unchanged}.
-    private def plan(db : Doma::Database, abs : String, user_tags : Array(String),
-                     derived : Array(String), expires_at : Int64?) : {Doma::Entry?, Bool}
-      prev = db.find_entry(abs)
-      return {nil, false} unless prev
+    private def apply_batch(db, batch, expires_at, dry_run)
+      if dry_run
+        batch.each do |item|
+          next unless item.is_a?(Registration)
+          item.unchanged = unchanged?(db.find_entry(item.path), item.user_tags, item.derived, expires_at)
+        end
+        return
+      end
+
+      db.transaction do |cnn|
+        batch.each do |item|
+          next unless item.is_a?(Registration)
+          # Repeated paths in the batch see earlier writes. A concurrent
+          # writer cannot invalidate the no-op check before we commit.
+          prev = db.find_entry(item.path, connection: cnn)
+          item.unchanged = unchanged?(prev, item.user_tags, item.derived, expires_at)
+          now = Time.utc.to_unix
+          id = if prev && prev.basename == File.basename(item.path)
+                 prev.id
+               else
+                 db.upsert_directory_tx(cnn, item.path, now)
+               end
+          unless item.unchanged?
+            db.attach_tags_tx(cnn, id, item.tags, now) do |tag|
+              expires_at unless item.derived.includes?(tag)
+            end
+          end
+          item.short_id = prev.try(&.short_id) || cnn.query_one("SELECT short_id FROM directories WHERE id = ?", id, as: String)
+        end
+        true
+      end || raise Doma::Error.new("could not commit registrations")
+    end
+
+    private def unchanged?(prev : Doma::Entry?, user_tags, derived, expires_at) : Bool
+      return false unless prev
       prev_tags = prev.tags.to_set
-      prev_exp = prev.expirations || {} of String => Int64
-      unchanged = user_tags.all? { |t| prev_tags.includes?(t) && prev_exp[t]? == expires_at } &&
-                  derived.all? { |t| prev_tags.includes?(t) && !prev_exp.has_key?(t) }
-      {prev, unchanged}
+      prev_exp = prev.expirations
+      user_tags.all? { |t| prev_tags.includes?(t) && prev_exp.try(&.[t]?) == expires_at } &&
+        derived.all? { |t| prev_tags.includes?(t) && !prev_exp.try(&.has_key?(t)) }
     end
 
     # The TTL label sits on the user tags only; derived tags are permanent.
@@ -253,29 +244,16 @@ module Doma::CLI
       "tags: #{parts.join(", ")}"
     end
 
-    private def process_each(paths : Array(String), json_results : Array(JsonRow)? = nil, &)
-      failures = 0
-      paths.each do |path|
-        yield path
-      rescue ex : Doma::ValidationError
-        failures += 1
-        if json_results
-          row = JsonRow{
-            "input" => path,
-            "error" => format_failure(path, ex, paths.size),
-          }
-          if hint = ex.hint
-            row["hint"] = hint
-          end
-          json_results << row
-        else
-          Doma::Logger.error format_failure(path, ex, paths.size)
-          if hint = ex.hint
-            Doma::Logger.detail(hint)
-          end
-        end
+    private def report_error(path, ex, batch_size, results)
+      message = format_failure(path, ex, batch_size)
+      if results
+        row = JsonRow{"input" => path, "error" => message}
+        ex.hint.try { |hint| row["hint"] = hint }
+        results << row
+      else
+        Doma::Logger.error message
+        ex.hint.try { |hint| Doma::Logger.detail(hint) }
       end
-      failures
     end
 
     # Pre-validation steer for inputs that look like a `list`-style
@@ -286,10 +264,10 @@ module Doma::CLI
     # `<cwd>/<id>` and failing with "not a directory". Pure no-op for
     # everyday path inputs.
     private def short_id_redirect_hint(db : Doma::Database?, raw : String)
-      return if File.exists?(raw)
       return unless Doma::ShortIdResolver.looks_like?(raw)
+      return if File.exists?(raw)
 
-      if active = db.try { |database| Doma::ShortIdResolver.resolve(database, raw) }
+      if active = db.try { |registry| Doma::ShortIdResolver.resolve(registry, raw) }
         raise Doma::ValidationError.new(
           "looks like a short_id, not a path: #{raw}",
           "already registered as #{active}. " \
