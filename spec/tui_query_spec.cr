@@ -137,3 +137,17 @@ describe Doma::TUI::Query::Results do
     result.map(&.entry.path).should eq(["/one"])
   end
 end
+
+describe "Picker filters without fuzzy terms" do
+  it "maps noncontiguous matches in recency order and creates highlights on demand" do
+    rows = [entry("/ignored"), entry("/last", ["work/api"]), entry("/hidden", %w[work/api archived]), entry("/first", ["work/ui"])]
+    query = "tag:work/* -tag:archived id:ABC"
+    result = Doma::TUI::Query::Results.new(rows, query)
+    result.map(&.entry.path).should eq(%w[/last /first])
+    result.to_a.should eq(Doma::TUI::Query.filter(rows, Doma::TUI::Query.parse(query)))
+    result[0].positions << 1
+    result[0].positions.should be_empty
+    result[2]?.should be_nil
+    Doma::TUI::Query::Results.new(rows, "tag:no-match").should be_empty
+  end
+end
