@@ -181,7 +181,7 @@ module Doma
     private def self.sqlite_file?(path : String, size : Int64) : Bool
       return true if size.zero?
       return false if size < 16
-      File.open(path) { |f| f.read_string(16) } == "SQLite format 3\0"
+      File.open(path, &.read_string(16)) == "SQLite format 3\0"
     end
 
     private OPEN_MAX_ATTEMPTS = 25
