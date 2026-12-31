@@ -121,7 +121,7 @@ module Doma::CLI
     # set is slow (keep nested paths ordered).
     private def clone_missing(clonable : Array({String, String}))
       failed = [] of String
-      clonable.sort_by(&.[0]).each do |(path, remote)|
+      clonable.sort_by!(&.[0]).each do |(path, remote)|
         # A parent cloned a moment ago may have brought this one with it.
         next unless Doma::Importer.absent?(path)
         # Cloning under a parent that just failed would create the parent
