@@ -174,35 +174,37 @@ module Doma
         line = raw.chomp
         next if line.empty?
 
-        if line.starts_with?("# stash ")
-          stash = line[8..].to_i? || 0
-          next
-        end
+        if line.starts_with?('#')
+          if line.starts_with?("# stash ")
+            stash = line[8..].to_i? || 0
+            next
+          end
 
-        if line.starts_with?("# branch.")
-          key, _, val = line[2..].partition(' ')
-          case key
-          when "branch.head"
-            if val == "(detached)"
-              detached = true
-            else
-              branch = val
-            end
-          when "branch.upstream"
-            upstream = val unless val.empty?
-          when "branch.ab"
-            # e.g. "+2 -1" → ahead 2, behind 1.
-            val.split(' ') do |tok|
-              if tok.starts_with?('+')
-                ahead = tok[1..].to_i? || 0
-              elsif tok.starts_with?('-')
-                behind = tok[1..].to_i? || 0
+          if line.starts_with?("# branch.")
+            key, _, val = line[2..].partition(' ')
+            case key
+            when "branch.head"
+              if val == "(detached)"
+                detached = true
+              else
+                branch = val
+              end
+            when "branch.upstream"
+              upstream = val unless val.empty?
+            when "branch.ab"
+              # e.g. "+2 -1" → ahead 2, behind 1.
+              val.split(' ') do |tok|
+                if tok.starts_with?('+')
+                  ahead = tok[1..].to_i? || 0
+                elsif tok.starts_with?('-')
+                  behind = tok[1..].to_i? || 0
+                end
               end
             end
+            next
           end
           next
         end
-        next if line.starts_with?('#')
 
         case line.byte_at(0).chr
         when '1', '2'
