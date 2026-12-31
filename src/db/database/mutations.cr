@@ -65,8 +65,9 @@ class Doma::Database
   # Keep every batch in the caller's transaction. Re-tagging refreshes
   # the TTL (including a reset to permanent). Restoring from trash must
   # preserve a live binding even if the snapshot has a different TTL.
+  # Optional tag IDs belong to one transaction that never deletes tags.
   def attach_tags_tx(cnn : DB::Connection, directory_id : Int64, tags : Array(String), now : Int64,
-                     *, keep_existing : Bool = false, merge : Bool = false, & : String -> Int64?)
+                     *, keep_existing : Bool = false, merge : Bool = false, tag_ids : Hash(String, Int64)? = nil, & : String -> Int64?)
     conflict = if keep_existing
                  "ON CONFLICT(directory_id, tag_id) DO NOTHING"
                elsif merge
@@ -78,12 +79,13 @@ class Doma::Database
     return if tags.empty?
     if tags.size == 1
       tag = tags.first
-      tag_id = cnn.query_one?("SELECT id FROM tags WHERE name = ?", tag, as: Int64)
+      tag_id = tag_ids.try(&.[tag]?) || cnn.query_one?("SELECT id FROM tags WHERE name = ?", tag, as: Int64)
       unless tag_id
         inserted = cnn.exec("INSERT INTO tags (name, created_at) VALUES (?, ?)", tag, now)
         raise ConflictError.new("could not register tag #{tag}") unless inserted.rows_affected == 1
         tag_id = inserted.last_insert_id
       end
+      tag_ids[tag] = tag_id if tag_ids && tag_ids.size < Sql::MAX_BINDS
       cnn.exec(<<-SQL, directory_id, tag_id, yield tag)
         INSERT INTO directory_tags (directory_id, tag_id, expires_at)
         VALUES (?, ?, ?)
@@ -115,7 +117,7 @@ class Doma::Database
   # Selectors can involve slow Git probes, so we select before taking the
   # writer lock. Check both ID and path while inserting to catch moves and
   # re-registrations. A single stale entry rolls back the entire pin.
-  def pin(name : String, entries : Array(Entry), ttl : Int64) : Int64
+  def pin(name : String, entries : Array(Entry) | Array(PinTarget), ttl : Int64) : Int64
     name = Validator.tag!(name)
     raise ValidationError.new("cannot pin an empty selection") if entries.empty?
     raise ValidationError.new("duration must be positive") if ttl <= 0
@@ -174,7 +176,7 @@ class Doma::Database
     raise ValidationError.new("path is empty") if path.empty?
     expanded = Validator.expand_home(path)
     expanded = expanded.rchop('/') unless expanded == "/"
-    return expanded if @db.query_one?("SELECT 1 FROM directories WHERE path = ?", expanded, as: Int64)
+    return expanded if path_registered?(expanded)
     Validator.canonicalize_expanded(expanded)
   end
 
@@ -247,10 +249,9 @@ class Doma::Database
       cnn = tx.connection
       old_id = cnn.query_one?("SELECT id FROM directories WHERE path = ?", old_abs, as: Int64)
       unless old_id
-        known = cnn.query_all("SELECT path FROM directories", as: String)
         raise NotFoundError.new(
           "path not registered: #{old_abs}",
-          hint: Suggester.hint_for(old_abs, known)
+          hint: path_hint(old_abs, cnn)
         )
       end
 
@@ -334,7 +335,7 @@ class Doma::Database
       # writer lock. Resolve it only after the transaction starts.
       old_id = cnn.query_one?("SELECT id FROM tags WHERE name = ?", old_name, as: Int64)
       unless old_id
-        known = cnn.query_all("SELECT name FROM tags ORDER BY name", as: String)
+        known = Candidates.new(cnn, "SELECT name FROM tags")
         raise NotFoundError.new(
           "tag not found: #{old_name}",
           hint: Suggester.hint_for(old_name, known)

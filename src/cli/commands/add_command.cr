@@ -13,7 +13,29 @@ require "../../utils/validator"
 
 module Doma::CLI
   class AddCommand
-    private alias JsonRow = Hash(String, String | Bool | Int64 | Array(String))
+    private record JsonRow, input : String, result : Registration | String, hint : String? = nil do
+      def write(json, dry_run, expires_at)
+        json.object do
+          json.field "input", input
+          item = result
+          if item.is_a?(String)
+            json.field "error", item
+            hint.try { |text| json.field "hint", text }
+          else
+            json.field "path", item.path
+            item.short_id.try { |id| json.field "short_id", id }
+            json.field "tags", item.tags
+            json.field "derived_tags", item.derived
+            json.field "dry_run", true if dry_run
+            json.field "unchanged", item.unchanged?
+            unless dry_run
+              json.field "dry_run", false
+              expires_at.try { |deadline| json.field "expires_at", deadline }
+            end
+          end
+        end
+      end
+    end
 
     # Bound writer lock duration and the number of pending results.
     private WRITE_BATCH = 64
@@ -120,9 +142,11 @@ module Doma::CLI
 
       # Validate lazily to preserve the path-first error for each input.
       # Successful validation is shared across the entire batch.
+      plain_summary = nil
+      no_derived = [] of String
       validated = nil
       with_registry(dry_run) do |db|
-        results = [] of JsonRow
+        results = Array(JsonRow).new(json_mode ? positional.size : 0)
         failures = 0
         positional.each_slice(WRITE_BATCH, reuse: true) do |paths|
           # Do filesystem checks, Git probes and trash lookups before
@@ -132,9 +156,11 @@ module Doma::CLI
             abs = Doma::Validator.path!(path)
             user_tags = validated ||= Doma::Validator.tags!(raw_tags)
             derived = if use_basename || use_git || use_project
-                        derive_tags(abs, use_basename, use_git, git_explicit, use_project) - user_tags
+                        auto = derive_tags(abs, use_basename, use_git, git_explicit, use_project)
+                        auto.reject! { |name| user_tags.includes?(name) } unless user_tags.empty?
+                        auto
                       else
-                        [] of String
+                        no_derived
                       end
             Registration.new(abs, user_tags, derived)
           rescue ex : Doma::ValidationError
@@ -150,21 +176,13 @@ module Doma::CLI
               failures += 1
               report_error(path, item, positional.size, json_mode ? results : nil)
             elsif json_mode
-              row = JsonRow{"input" => path, "path" => item.path}
-              item.short_id.try { |id| row["short_id"] = id }
-              row["tags"] = item.tags
-              row["derived_tags"] = item.derived
-              if dry_run
-                row["dry_run"] = true
-                row["unchanged"] = item.unchanged?
-              else
-                row["unchanged"] = item.unchanged?
-                row["dry_run"] = false
-                expires_at.try { |exp| row["expires_at"] = exp }
-              end
-              results << row
+              results << JsonRow.new(path, item)
             elsif !Doma::Logger.quiet?
-              summary = summarize(item.user_tags, item.derived, ttl_label)
+              summary = if item.derived.empty?
+                          plain_summary ||= summarize(item.user_tags, item.derived, ttl_label)
+                        else
+                          summarize(item.user_tags, item.derived, ttl_label)
+                        end
               if dry_run
                 action = item.unchanged? ? "no change:" : "would add"
                 Doma::Logger.info "[dry-run] #{action} #{item.path} #{summary}"
@@ -177,7 +195,9 @@ module Doma::CLI
           end
         end
         if json_mode
-          results.to_json(STDOUT)
+          JSON.build(STDOUT) do |json|
+            json.array { results.each(&.write(json, dry_run, expires_at)) }
+          end
           puts
         end
         exit 2 if failures > 0
@@ -204,6 +224,7 @@ module Doma::CLI
       end
 
       db.transaction do |cnn|
+        tag_ids = {} of String => Int64 if batch.size > 1
         batch.each do |item|
           next unless item.is_a?(Registration)
           # Repeated paths in the batch see earlier writes. A concurrent
@@ -221,7 +242,7 @@ module Doma::CLI
             item.short_id = short_id
           end
           unless item.unchanged?
-            db.attach_tags_tx(cnn, id, item.tags, now) do |tag|
+            db.attach_tags_tx(cnn, id, item.tags, now, tag_ids: tag_ids) do |tag|
               expires_at unless item.derived.includes?(tag)
             end
           end
@@ -233,7 +254,7 @@ module Doma::CLI
     private def unchanged?(prev : Doma::Entry?, user_tags, derived, expires_at) : Bool
       return false unless prev
       return false if user_tags.size + derived.size > prev.tags.size
-      prev_tags = prev.tags.size <= 8 ? prev.tags : prev.tags.to_set
+      prev_tags = prev.tags.size <= 8 || user_tags.size + derived.size <= 2 ? prev.tags : prev.tags.to_set
       prev_exp = prev.expirations
       user_tags.all? { |t| prev_tags.includes?(t) && prev_exp.try(&.[t]?) == expires_at } &&
         derived.all? { |t| prev_tags.includes?(t) && !prev_exp.try(&.has_key?(t)) }
@@ -257,9 +278,7 @@ module Doma::CLI
     private def report_error(path, ex, batch_size, results)
       message = format_failure(path, ex, batch_size)
       if results
-        row = JsonRow{"input" => path, "error" => message}
-        ex.hint.try { |hint| row["hint"] = hint }
-        results << row
+        results << JsonRow.new(path, message, ex.hint)
       else
         Doma::Logger.error message
         ex.hint.try { |hint| Doma::Logger.detail(hint) }

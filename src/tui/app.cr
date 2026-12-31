@@ -138,7 +138,7 @@ module Doma
         when event.key.f1?        then @show_help = true
         when event.key.backspace?
           unless @query.empty?
-            @query = @query[0...-1]
+            @query = @query.rchop
             refilter
           end
         when event.key.question? && @query.empty?
@@ -159,7 +159,7 @@ module Doma
         when event.key.enter?
           submit_prompt
         when event.key.backspace?
-          @buffer = @buffer[0...-1] unless @buffer.empty?
+          @buffer = @buffer.rchop unless @buffer.empty?
         else
           if (c = event.char) && Text.printable?(c) && !event.ctrl? && !event.alt?
             @buffer += c
@@ -177,8 +177,7 @@ module Doma
       end
 
       private def select_current : Result?
-        sc = @scored[@cursor]?
-        sc ? Result.new(sc.entry.path) : nil
+        @scored.path_at?(@cursor).try { |path| Result.new(path) }
       end
 
       private def move(delta : Int32)
@@ -276,9 +275,9 @@ module Doma
       # OSC-52 clipboard write straight to /dev/tty — no subprocess. Silently
       # best-effort: terminals that don't support it just ignore the sequence.
       private def copy_current
-        sc = @scored[@cursor]?
-        return unless sc
-        seq = "\e]52;c;#{Base64.strict_encode(sc.entry.path)}\a"
+        path = @scored.path_at?(@cursor)
+        return unless path
+        seq = "\e]52;c;#{Base64.strict_encode(path)}\a"
         File.open("/dev/tty", "w") do |tty|
           tty.print(seq)
           tty.flush

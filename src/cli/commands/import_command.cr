@@ -80,7 +80,7 @@ module Doma::CLI
              Doma::Database.open(db_path)
            end
       clonable = begin
-        result = Doma::Importer.from_file(db, file, mode: mode, dry_run: dry_run)
+        result = Doma::Importer.from_file(db, file, mode: mode, dry_run: dry_run, collect_remotes: clone || !Doma::Logger.quiet?)
         if dry_run
           verb = mode == Doma::Importer::Mode::Replace ? "replace" : "merge"
           Doma::Logger.info(
@@ -121,7 +121,7 @@ module Doma::CLI
     # set is slow (keep nested paths ordered).
     private def clone_missing(clonable : Array({String, String}))
       failed = [] of String
-      clonable.sort_by(&.[0]).each do |(path, remote)|
+      clonable.sort_by!(&.[0]).each do |(path, remote)|
         # A parent cloned a moment ago may have brought this one with it.
         next unless Doma::Importer.absent?(path)
         # Cloning under a parent that just failed would create the parent

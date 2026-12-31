@@ -121,12 +121,14 @@ module Doma
     # Sort outside the lock. A stable descending sort after reversal
     # puts later appends first when several deletions share a second.
     def entries(*, prune : Bool = true) : Array(Entry)
+      ordered = true
       kept = with_lock(read_only: !prune) do
         cutoff = Time.utc.to_unix - DEFAULT_RETENTION_SECONDS
         expired = false
         result = [] of Entry
         each_entry do |entry|
           if entry.deleted_at >= cutoff
+            ordered = false if !result.empty? && result.last.deleted_at > entry.deleted_at
             result << entry
           else
             expired = true
@@ -135,7 +137,9 @@ module Doma
         rewrite!(result) if prune && expired
         result
       end
-      kept.reverse!.sort! { |a, b| b.deleted_at <=> a.deleted_at }
+      kept.reverse!
+      return kept if ordered
+      kept.sort! { |a, b| b.deleted_at <=> a.deleted_at }
     end
 
     # A bare restore needs just the newest recoverable entry. Equal
@@ -241,6 +245,12 @@ module Doma
 
     # Interactive callers release the lock while prompting and later
     # pass this exact snapshot to empty!, including duplicate records.
+    def purge_count(older_seconds : Int64?) : Int32
+      count = 0
+      each_recoverable(older_seconds) { count += 1 }
+      count
+    end
+
     def purge_targets(older_seconds : Int64?) : Array(Entry)
       targets = [] of Entry
       each_recoverable(older_seconds) { |entry| targets << entry }
@@ -261,19 +271,28 @@ module Doma
         end
 
         remaining = targets.tally
-        kept = [] of Entry
-        removed = 0
-        each_entry do |entry|
+        # Track matched offsets under the lock, never the unrelated
+        # snapshots. A second pass preserves unknown fields in survivors.
+        offsets = Set(Int64).new
+        kept = false
+        each_entry do |entry, _, offset|
           count = remaining[entry]? || 0
           if count > 0
             remaining[entry] = count - 1
-            removed += 1
+            offsets << offset
           else
-            kept << entry
+            kept = true
           end
         end
-        rewrite!(kept) if removed > 0
-        removed
+        return 0 if offsets.empty?
+        if kept
+          AtomicFile.write(file_path) do |io|
+            each_entry { |_, line, offset| io.puts line unless offsets.includes?(offset) }
+          end
+        else
+          File.delete?(file_path)
+        end
+        offsets.size
       end
     end
 
@@ -398,7 +417,7 @@ module Doma
       if kept
         AtomicFile.write(file_path) do |io|
           each_entry do |entry, line|
-            io.puts line.chomp unless window.includes?(entry.deleted_at)
+            io.puts line unless window.includes?(entry.deleted_at)
           end
         end
       else

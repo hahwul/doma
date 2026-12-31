@@ -83,7 +83,7 @@ module Doma
           # `.git` file points at a real gitdir (worktrees, submodules).
           File.each_line(candidate) do |line|
             next unless line.starts_with?("gitdir:")
-            ref = line.sub("gitdir:", "").strip
+            ref = line.byte_slice("gitdir:".bytesize..).strip
             ref = File.expand_path(ref, current) unless ref.starts_with?('/')
             return ref if Dir.exists?(ref)
             break
@@ -125,6 +125,7 @@ module Doma
       return unless cfg
       in_origin = false
       File.each_line(cfg) do |line|
+        next unless in_origin || line.includes?('[')
         stripped = line.strip
         if stripped.starts_with?('[')
           in_origin = stripped.matches?(/\A\[(?i:remote)[ \t]+"origin"\][ \t]*(?:[#;].*)?\z/)

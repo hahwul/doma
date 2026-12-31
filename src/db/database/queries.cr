@@ -38,6 +38,16 @@ class Doma::Database
     end
   end
 
+  # Search and noninteractive selection never display IDs or dates.
+  def each_search_row(selector, sort, include_expired, any_tags, *, order_tags = true, &)
+    tag_select = include_expired ? TAGS_GROUP_CONCAT_ALL : TAGS_GROUP_CONCAT_ACTIVE
+    scope, args = directory_scope(selector, include_expired, nil, any_tags)
+    @db.query_each("SELECT d.path, d.basename, #{tag_select} FROM directories d #{scope} #{order_clause(sort)}", args: args) do |row|
+      path, base, joined = row.read(String, String, String?)
+      yield build_entry({0_i64, "", path, base, 0_i64, 0_i64, joined}, order_tags)
+    end
+  end
+
   # A broad OR group can cost more to materialize than a full listing.
   # Probe only the tag index, stopping at a fixed number of bindings.
   # The estimate only selects a plan. Even a zero estimate must run the
@@ -62,6 +72,9 @@ class Doma::Database
       end
       if selector.is_a?(Array) && selector.size > 1
         small = selector.each.first(4).find { |name| !TagGlob.pattern?(name) && sparse_tags?([name]) }
+        if !small && selector.size == 2 && selector.none? { |name| TagGlob.pattern?(name) }
+          return literal_scope(selector, [] of String, include_expired, Set(String).new, probe: false)
+        end
         tag = small || tag
       end
     end
@@ -87,6 +100,21 @@ class Doma::Database
       args.concat(paths)
     end
     {scope, args}
+  end
+
+  # Keep the count and the winning path in the same SQLite snapshot.
+  def first_and_count(sort : SortBy)
+    @db.query_one(<<-SQL, as: {String?, Int64})
+      SELECT (SELECT d.path FROM directories d #{order_clause(sort)} LIMIT 1),
+             (SELECT COUNT(*) FROM directories)
+      SQL
+  end
+
+  # In auto mode an ambiguous set never emits a choice, so its
+  # ordering is immaterial. For path order MIN also resolves ties.
+  def first_path_and_count(includes, excludes, include_expired, any_tags)
+    scope, args = literal_scope(includes, excludes, include_expired, any_tags)
+    @db.query_one("SELECT MIN(d.path), COUNT(*) FROM directories d #{scope}", args: args, as: {String?, Int64})
   end
 
   # A single exact tag cannot duplicate paths. Join it directly to
@@ -165,11 +193,20 @@ class Doma::Database
     end
   end
 
-  private def literal_scope(includes, excludes, include_expired, any_tags)
+  record PinTarget, id : Int64, path : String
+
+  def pin_targets(includes, excludes) : Array(PinTarget)
+    scope, args = literal_scope(includes, excludes, false, Set(String).new)
+    @db.query_all("SELECT d.id, d.path FROM directories d #{scope} ORDER BY d.path", args: args) do |row|
+      PinTarget.new(row.read(Int64), row.read(String))
+    end
+  end
+
+  private def literal_scope(includes, excludes, include_expired, any_tags, *, probe = true)
     tags = includes.size > 1 ? includes.uniq : includes
     # SQLite commonly drives the join from the first binding. Prefer
     # the smaller set when just one of the two tags is widespread.
-    if tags.size == 2 && !sparse_tags?([tags.first]) && sparse_tags?([tags.last])
+    if probe && tags.size == 2 && !sparse_tags?([tags.first]) && sparse_tags?([tags.last])
       tags.reverse!
     end
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
@@ -213,7 +250,54 @@ class Doma::Database
     if active_at && args.size == Sql::MAX_BINDS
       return each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry.active_at(active_at) }
     end
+    # An unfiltered scan can already follow the path or recency index.
+    unless scope.empty?
+      return each_compact_listing(scope, args, sort, active_at) { |entry| yield entry }
+    end
     each_tagged_entry(@db, scope, args, order_clause(sort), active_at) { |entry| yield entry }
+  end
+
+  # Keep repeated directory columns out of the SQLite sorter. Like
+  # TAGS_GROUP_CONCAT_ACTIVE, use separators outside the tag alphabet.
+  # The optional record separator introduces the signed epoch.
+  private def each_compact_listing(scope, args, sort, active_at, &)
+    expiry = active_at ? " AND (dt.expires_at IS NULL OR dt.expires_at > ?)" : ""
+    bindings = active_at ? [active_at] + args : args
+    @db.query_each(<<-SQL, args: bindings) do |row|
+      SELECT #{ENTRY_COLUMNS}, (
+        SELECT GROUP_CONCAT(CASE WHEN dt.expires_at IS NULL THEN t.name
+          ELSE t.name || X'1e' || dt.expires_at END, X'1f')
+        FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id
+        WHERE dt.directory_id = d.id#{expiry}
+      )
+      FROM directories d #{scope} #{order_clause(sort)}
+      SQL
+      fields = row.read(*ENTRY_ROW)
+      unless fields.last.try(&.includes?('\u001e'))
+        yield build_entry(fields)
+        next
+      end
+      id, short_id, path, base, created, used, joined = fields
+      tags = [] of String
+      deadlines = nil
+      if joined
+        start = 0
+        while start < joined.bytesize
+          stop = joined.byte_index('\u001f', start) || joined.bytesize
+          item = joined.to_slice[start, stop - start]
+          if split = item.index(0x1e_u8)
+            name = joined.byte_slice(start, split)
+            deadline = start + split + 1
+            (deadlines ||= {} of String => Int64)[name] = joined.byte_slice(deadline, stop - deadline).to_i64
+            tags << name
+          else
+            tags << joined.byte_slice(start, stop - start)
+          end
+          start = stop + 1
+        end
+      end
+      yield Entry.new(id, short_id, path, base, tags, created, used, Entry.sort_tags!(tags, deadlines))
+    end
   end
 
   # Read the directory columns just once per group. The two LEFT JOINs
@@ -294,37 +378,36 @@ class Doma::Database
     names
   end
 
-  # Keep tags as the outer loop so SQLite can count matching bindings
-  # in index order without sorting the entire association table. Only
-  # tags with a live binding contribute to summaries and stats.
-  private LIVE_BINDINGS = <<-SQL
-    FROM tags t CROSS JOIN directory_tags dt
-    WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
+  # The expiry range probe runs once per statement. If no association
+  # has lapsed, count from the tag index without visiting the table.
+  private HAS_EXPIRED = "EXISTS (SELECT 1 FROM directory_tags WHERE expires_at <= #{NOW_EPOCH})"
+  private LIVE_COUNT  = <<-SQL
+    CASE WHEN #{HAS_EXPIRED} THEN
+      (SELECT COUNT(*) FROM directory_tags dt WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+    ELSE
+      (SELECT COUNT(*) FROM directory_tags dt WHERE dt.tag_id = t.id)
+    END
     SQL
 
-  # Group by the unique name in output order. Only singletons need a
-  # directory lookup, and only when hiding basename aliases. In that
-  # branch dt.directory_id is unambiguous (one active association).
+  # In the singleton case the one active binding identifies the
+  # basename. Keep its lookup in the same snapshot as the count.
   def each_tag_summary(*, check_name : Bool = false, &)
-    unless check_name
-      @db.query_each(<<-SQL) do |row|
-        SELECT t.name, (SELECT COUNT(*) FROM directory_tags dt
-                        WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
-        FROM tags t ORDER BY t.name
+    if check_name
+      sql = <<-SQL
+        SELECT name, cnt, CASE WHEN cnt = 1 THEN (
+          SELECT d.basename FROM directory_tags dt
+          JOIN directories d ON d.id = dt.directory_id
+          WHERE dt.tag_id = counted.id AND #{NOT_EXPIRED_DT}
+        ) END
+        FROM (SELECT t.id, t.name, #{LIVE_COUNT} AS cnt FROM tags t LIMIT -1) counted
+        ORDER BY name
         SQL
-        name, count = row.read(String, Int64)
-        yield TagSummary.new(name, count), false unless count.zero?
-      end
-      return
+    else
+      sql = "SELECT t.name, #{LIVE_COUNT}, NULL FROM tags t ORDER BY t.name"
     end
-    @db.query_each(<<-SQL) do |row|
-      SELECT t.name, COUNT(*) AS cnt, CASE WHEN COUNT(*) = 1 THEN
-          (SELECT basename FROM directories WHERE id = dt.directory_id) END
-      #{LIVE_BINDINGS}
-      GROUP BY t.name
-      ORDER BY t.name
-      SQL
+    @db.query_each(sql) do |row|
       name, count, base = row.read(String, Int64, String?)
+      next if count.zero?
       yield TagSummary.new(name, count), !base.nil? && Validator.sanitize_tag(base) == name
     end
   end
@@ -338,14 +421,45 @@ class Doma::Database
   # Completion needs active names, not counts. Stop at the first live
   # association for each tag and walk the name index in output order.
   private ACTIVE_TAG = <<-SQL
-    EXISTS (SELECT 1 FROM directory_tags dt
-            WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+    CASE WHEN #{HAS_EXPIRED} THEN
+      EXISTS (SELECT 1 FROM directory_tags dt WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+    ELSE
+      EXISTS (SELECT 1 FROM directory_tags dt WHERE dt.tag_id = t.id)
+    END
     SQL
 
   def each_active_tag_name(&)
     @db.query_each("SELECT t.name FROM tags t WHERE #{ACTIVE_TAG} ORDER BY t.name") do |row|
       yield row.read(String)
     end
+  end
+
+  private record Candidates, source : DB::Database | DB::Connection, sql : String, args : Array(String)? = nil do
+    include Enumerable(String)
+
+    def each(&)
+      source.query_each(sql, args: args) { |row| yield row.read(String) }
+    end
+  end
+
+  def tag_hint(name : String)
+    return if name.empty? || TagGlob.pattern?(name)
+    unless name.includes?('/')
+      # Slash and zero are adjacent in SQLite's binary collation.
+      children = Candidates.new(@db, "SELECT name FROM tags WHERE name >= ? AND name < ? ORDER BY name", ["#{name}/", "#{name}0"])
+      if hint = Suggester.child_hint(name, children)
+        return hint
+      end
+    end
+    Suggester.hint_for(name, Candidates.new(@db, "SELECT name FROM tags"))
+  end
+
+  def path_hint(path : String, source = @db)
+    Suggester.hint_for(path, Candidates.new(source, "SELECT path FROM directories"))
+  end
+
+  def path_registered?(path : String) : Bool
+    !@db.query_one?("SELECT 1 FROM directories WHERE path = ?", path, as: Int64).nil?
   end
 
   def tag_exists?(name : String) : Bool
@@ -491,27 +605,8 @@ class Doma::Database
   def stats(top_n : Int32 = 10, recent_n : Int32 = 5, used_n : Int32 = 5, *, group_prefix : Bool = false) : Stats
     total_dirs, total_tags = totals
 
-    # Count live bindings per tag first. Prefix rollups must happen
-    # before LIMIT, and a bare tag stays separate from its descendants.
-    counts = <<-SQL
-      SELECT t.name AS tag, COUNT(*) AS cnt
-      #{LIVE_BINDINGS}
-      GROUP BY t.id
-      SQL
-    if group_prefix
-      counts = <<-SQL
-        SELECT CASE WHEN instr(tag, '/') = 0 THEN tag
-                    ELSE substr(tag, 1, instr(tag, '/')) || '*' END AS tag_group,
-               SUM(cnt) AS cnt
-        FROM (#{counts})
-        GROUP BY tag_group
-        SQL
-    end
-    top = @db.query_all("#{counts} ORDER BY cnt DESC, 1 ASC LIMIT ?", top_n) do |row|
-      TagSummary.new(row.read(String), row.read(Int64))
-    end
-
-    recent = @db.query_all(
+    top = top_n.zero? ? [] of TagSummary : ranked_tags(top_n, group_prefix)
+    recent = recent_n.zero? ? [] of NamedTuple(path: String, created_at: Int64) : @db.query_all(
       <<-SQL, recent_n, as: {path: String, created_at: Int64}
         SELECT path, created_at
         FROM directories
@@ -523,7 +618,7 @@ class Doma::Database
     # Filter out never-used rows (last_used_at = 0) so a fresh DB
     # doesn't show a meaningless "Most used" section listing things
     # the user has never actually opened.
-    most_used = @db.query_all(
+    most_used = used_n.zero? ? [] of NamedTuple(path: String, last_used_at: Int64) : @db.query_all(
       <<-SQL, used_n, as: {path: String, last_used_at: Int64}
         SELECT path, last_used_at
         FROM directories
@@ -534,6 +629,30 @@ class Doma::Database
     )
 
     Stats.new(total_dirs, total_tags, top, recent, most_used)
+  end
+
+  private def ranked_tags(top_n, group_prefix)
+    # Count live bindings per tag first. Prefix rollups must happen
+    # before LIMIT, and a bare tag stays separate from its descendants.
+    # LIMIT -1 prevents SQLite from flattening this subquery and
+    # repeating the correlated counts for the filter and the sort.
+    counts = <<-SQL
+      SELECT tag, cnt FROM (
+        SELECT t.name AS tag, #{LIVE_COUNT} AS cnt FROM tags t LIMIT -1
+      ) WHERE cnt > 0
+      SQL
+    if group_prefix
+      counts = <<-SQL
+        SELECT CASE WHEN instr(tag, '/') = 0 THEN tag
+                    ELSE substr(tag, 1, instr(tag, '/')) || '*' END AS tag_group,
+               SUM(cnt) AS cnt
+        FROM (#{counts})
+        GROUP BY tag_group
+        SQL
+    end
+    @db.query_all("#{counts} ORDER BY cnt DESC, 1 ASC LIMIT ?", top_n) do |row|
+      TagSummary.new(row.read(String), row.read(Int64))
+    end
   end
 
   # ------------------------------------------------------------------
@@ -549,12 +668,13 @@ class Doma::Database
     end
   end
 
-  private def build_entry(row : EntryRow) : Entry
+  private def build_entry(row : EntryRow, order_tags = true) : Entry
     id, short_id, path, basename, created_at, last_used_at, joined = row
     tags = if !joined || joined.empty?
              [] of String
            elsif joined.includes?('\u001f')
-             joined.split('\u001f', remove_empty: true).sort!
+             names = joined.split('\u001f', remove_empty: true)
+             order_tags ? names.sort! : names
            else
              [joined]
            end

@@ -71,10 +71,10 @@ module Doma::CLI
         # row names the row that actually moves.
         old_abs = db.row_path(old_path)
         new_abs = Doma::Validator.canonicalize(new_path)
-        unless db.find_entry(old_abs)
+        unless db.path_registered?(old_abs)
           raise Doma::NotFoundError.new(
             "path not registered: #{old_abs}",
-            hint: Doma::Suggester.hint_for(old_abs, db.directories.map(&.path))
+            hint: db.path_hint(old_abs)
           )
         end
 

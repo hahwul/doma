@@ -95,10 +95,16 @@ module Doma::CLI
         # visible. Final ljust pads short paths to the same column width.
         # Display width, not `size`: a CJK/Hangul char takes two columns.
         shown = Doma::TUI::Text.sanitize(e.path)
-        path = Doma::TUI::Text.display_width(shown) > 50 ? "…#{Doma::TUI::Text.tail_fit(shown, 49)}" : shown
-        pad = " " * (51 - Doma::TUI::Text.display_width(path))
-        tags = e.tags.empty? ? "-" : e.tags.join(",")
-        puts "#{id}  #{age}  #{path}#{pad} #{tags}"
+        width = Doma::TUI::Text.display_width(shown)
+        path = shown
+        if width > 50
+          path = "…#{Doma::TUI::Text.tail_fit(shown, 49)}"
+          width = Doma::TUI::Text.display_width(path)
+        end
+        pad = " " * (51 - width)
+        STDOUT << id << "  " << age << "  " << path << pad << ' '
+        e.tags.empty? ? STDOUT << '-' : e.tags.join(STDOUT, ",")
+        puts
       end
     end
 
@@ -179,8 +185,8 @@ module Doma::CLI
     end
 
     private def confirm_purge(older : Int64?, scope_phrase : String, json_mode : Bool) : Int32
-      targets = Doma::Trash.purge_targets(older)
-      pending = targets.size
+      targets = Doma::Trash.purge_targets(older) if STDIN.tty? && STDOUT.tty?
+      pending = targets.try(&.size) || Doma::Trash.purge_count(older)
       return 0 if pending == 0
 
       # Confirmation gate. `rm <path>` writes to the trash by default
@@ -188,7 +194,7 @@ module Doma::CLI
       # actually become unrecoverable — a quiet purge here is a UX
       # footgun. Non-interactive calls without prior consent must fail.
       noun = pending == 1 ? "entry" : "entries"
-      unless confirm?("Purge #{pending} trash #{noun}#{scope_phrase}? This cannot be undone.")
+      unless confirm?("Purge #{pending} trash #{noun}#{scope_phrase}? This cannot be undone.") && targets
         if json_mode
           puts %({"aborted":true,"pending":#{pending}})
         else

@@ -71,12 +71,20 @@ module Doma
     # Branch and upstream selectors never inspect dirty counts. Keep
     # using status so bare repos are rejected and unborn branches work.
     # Only @dirty needs to enumerate untracked files and submodules.
-    def probe_selector(path : String, *, dirty : Bool) : Status
-      read_status(path, dirty ? DIRTY_ARGS : BRANCH_ARGS)
+    def probe_selector(path : String, *, dirty : Bool, divergence : Bool = true) : Status
+      args = if divergence
+               dirty ? DIRTY_ARGS : BRANCH_ARGS
+             else
+               dirty ? LOCAL_DIRTY_ARGS : LOCAL_BRANCH_ARGS
+             end
+      read_status(path, args)
     end
 
-    private DIRTY_ARGS  = %w[status --porcelain=v2 --branch --untracked-files=all]
+    private DIRTY_ARGS  = %w[status --porcelain=v2 --branch --untracked-files=normal]
     private BRANCH_ARGS = %w[status --porcelain=v2 --branch --untracked-files=no --ignore-submodules=all]
+
+    private LOCAL_DIRTY_ARGS  = DIRTY_ARGS + ["--no-ahead-behind"]
+    private LOCAL_BRANCH_ARGS = BRANCH_ARGS + ["--no-ahead-behind"]
 
     private def read_status(path : String, args : Array(String)) : Status
       status = read_git(path, args) { |io| parse(io) } || NON_GIT
@@ -170,8 +178,7 @@ module Doma
       conflicts = 0
       stash = 0
 
-      output.each_line do |raw|
-        line = raw.chomp
+      output.each_line do |line|
         next if line.empty?
 
         if line.starts_with?('#')

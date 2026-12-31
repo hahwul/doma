@@ -100,7 +100,11 @@ module Doma::CLI
       def initialize(includes : Array(String), excludes : Array(String))
         @required = includes.includes?("@failed")
         @excluded = excludes.includes?("@failed")
-        @paths = Doma::LastRun.failed.to_set if @required || @excluded
+        @paths = if @required && @excluded
+                   Set(String).new
+                 elsif @required || @excluded
+                   Doma::LastRun.failed_set
+                 end
       end
 
       # Reserve one bind for a possible tag predicate. A larger set
@@ -158,12 +162,15 @@ module Doma::CLI
           hint: "#{branch ? "--branch" : selectors.first} shells out to git; install it or put it on your PATH")
       end
       dirty = selectors.includes?("@dirty")
-      hits = Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |entry|
-        status = Doma::GitStatus.probe_selector(entry.path, dirty: dirty) if branch
-        next false if status && status.branch != branch
-        selectors.all? do |name|
+      divergence = selectors.includes?("@ahead") || selectors.includes?("@behind")
+      hits = Array(Bool).new(entries.size, false)
+      Doma::Parallel.each_index(entries.size, jobs || Doma::Parallel.default_jobs) do |i|
+        entry = entries[i]
+        status = Doma::GitStatus.probe_selector(entry.path, dirty: dirty, divergence: divergence) if branch
+        next if status && status.branch != branch
+        hits[i] = selectors.all? do |name|
           member = if predicate = STATUS_SETS[name]?
-                     status ||= Doma::GitStatus.probe_selector(entry.path, dirty: dirty)
+                     status ||= Doma::GitStatus.probe_selector(entry.path, dirty: dirty, divergence: divergence)
                      predicate.call(status)
                    else
                      (Doma::GitStatus.commits_since_tag(entry.path) || 0) > 0
@@ -171,7 +178,7 @@ module Doma::CLI
           member ? !excludes.includes?(name) : !includes.includes?(name)
         end
       end
-      # Parallel.map preserves input order. Keep only boolean decisions
+      # Preserve input order. Keep only boolean decisions
       # while workers run, then compact the caller-owned entries in place.
       index = -1
       entries.select! { hits[index += 1] }
@@ -194,11 +201,9 @@ module Doma::CLI
     # that doesn't exist, or a note that `@failed` has nothing in it. A
     # known tag in an empty AND is a legitimate result, not a typo.
     def self.miss_hint(includes : Array(String), db : Doma::Database) : String?
-      catalog = nil
       includes.each do |t|
         next if t.starts_with?('@') || Doma::TagGlob.pattern?(t) || db.tag_exists?(t)
-        catalog ||= db.tag_names
-        if hint = Doma::Suggester.tag_hint_for(t, catalog)
+        if hint = db.tag_hint(t)
           return hint
         end
       end

@@ -106,7 +106,12 @@ module Doma::CLI
     # hierarchies were rendered half-flat. This recurses to the full
     # depth and aggregates counts at every internal node.
     private class TreeNode
-      getter children = {} of String => TreeNode
+      getter children : Hash(String, TreeNode)?
+
+      def child(segment : String)
+        (@children ||= {} of String => TreeNode)[segment] ||= TreeNode.new
+      end
+
       getter leaves = [] of Doma::Database::TagSummary
 
       getter total_count = 0_i64
@@ -118,7 +123,7 @@ module Doma::CLI
         start = 0
         while slash = tag.name.byte_index('/', start)
           segment = tag.name.byte_slice(start, slash - start)
-          node = node.children[segment] ||= TreeNode.new
+          node = node.child(segment)
           node.increment(tag.count)
           start = slash + 1
         end
@@ -134,9 +139,9 @@ module Doma::CLI
     private def render_tree(root : TreeNode)
       color = Doma::Logger.color_enabled?
       flat = root.leaves
-      sorted_groups = root.children.keys.sort!
+      sorted_groups = root.children.try(&.keys.sort!) || [] of String
       sorted_groups.each_with_index do |prefix, idx|
-        node = root.children[prefix]
+        node = root.child(prefix)
         header = color ? "#{prefix}/".colorize(:cyan).bold.to_s : "#{prefix}/"
         puts "#{header}\t#{node.total_count}"
         render_subtree(node, "  ", color)
@@ -145,7 +150,7 @@ module Doma::CLI
         puts "" if idx < sorted_groups.size - 1
       end
 
-      puts "" unless root.children.empty? || flat.empty?
+      puts "" unless sorted_groups.empty? || flat.empty?
       flat.each { |t| STDOUT << t.name << '\t' << t.count << '\n' }
     end
 
@@ -154,7 +159,7 @@ module Doma::CLI
       # leaves. The connector for the very last sibling switches from
       # `├─` to `└─` and the indent for that branch drops the vertical
       # bar, matching standard `tree(1)` output.
-      group_keys = node.children.keys.sort!
+      group_keys = node.children.try(&.keys.sort!) || [] of String
       leaves = node.leaves
       total_siblings = group_keys.size + leaves.size
 
@@ -163,7 +168,7 @@ module Doma::CLI
         idx += 1
         last = idx == total_siblings
         connector = last ? "└─" : "├─"
-        child = node.children[key]
+        child = node.child(key)
         header = color ? "#{key}/".colorize(:cyan).to_s : "#{key}/"
         puts "#{indent}#{connector} #{header}\t#{child.total_count}"
         render_subtree(child, indent + (last ? "   " : "│  "), color)
@@ -176,8 +181,8 @@ module Doma::CLI
         # Show only the final segment in the tree; the parent path is
         # already implied by the indentation.
         tail = leaf.name
-        tail_str = color ? tail.colorize(:yellow).to_s : tail
-        puts "#{indent}#{connector} #{tail_str}\t#{leaf.count}"
+        STDOUT << indent << connector << ' '
+        STDOUT << (color ? tail.colorize(:yellow) : tail) << '\t' << leaf.count << '\n'
       end
     end
   end

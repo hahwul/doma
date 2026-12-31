@@ -34,7 +34,7 @@ module Doma
       Replace
     end
 
-    def from_file(db : Doma::Database, path : String, *, mode : Mode = Mode::Merge, dry_run : Bool = false) : Result
+    def from_file(db : Doma::Database, path : String, *, mode : Mode = Mode::Merge, dry_run : Bool = false, collect_remotes : Bool = true) : Result
       # Not `File.file?`: a pipe (`<(…)`, `/dev/stdin`) is readable too.
       info = File.info?(path)
       if !info || info.directory?
@@ -49,7 +49,7 @@ module Doma
       end
       raise ImportError.new("import file is empty: #{path}") if content.blank?
       snapshot = parse(content, path)
-      apply(db, snapshot, mode, dry_run)
+      apply(db, snapshot, mode, dry_run, collect_remotes)
     end
 
     # A missing path or empty directory can be cloned into. Inspect the
@@ -100,7 +100,7 @@ module Doma
       first == '{' || first == '[' ? Exporter::Format::Json : Exporter::Format::Yaml
     end
 
-    private def apply(db : Doma::Database, snapshot : Snapshot, mode : Mode, dry_run : Bool = false) : Result
+    private def apply(db : Doma::Database, snapshot : Snapshot, mode : Mode, dry_run : Bool = false, collect_remotes : Bool = true) : Result
       if snapshot.version > Snapshot::SCHEMA_VERSION
         raise ImportError.new(
           "snapshot schema v#{snapshot.version} is newer than supported v#{Snapshot::SCHEMA_VERSION}"
@@ -121,6 +121,8 @@ module Doma
       db.transaction do |cnn|
         db.clear_tx(cnn) if mode == Mode::Replace
 
+        tag_ids = {} of String => Int64
+        ttls = {} of String => Int64?
         snapshot.entries.each do |entry|
           # Snapshots only ever hold absolute paths; a blank or relative
           # one would otherwise canonicalize against the importer's cwd.
@@ -130,20 +132,20 @@ module Doma
           abs = Doma::Validator.canonicalize(entry.path)
 
           # Validate the entire snapshot entry before writing any part of it.
-          ttls = Hash(String, Int64?).new(initial_capacity: entry.tags.size)
+          ttls.clear
           entry.tags.each do |raw|
             ttl = entry.expirations.try(&.[raw]?)
             each_tag(raw, entry.path, skipped_messages) do |tag|
-              ttls[tag] = longer_ttl(ttls.fetch(tag, ttl), ttl)
+              ttls[tag] = ttl ? longer_ttl(ttls.fetch(tag, ttl), ttl) : nil
             end
           end
           # Register the path once, even for an untagged directory. A
           # snapshot from another machine may point to an absent path.
           now = Time.utc.to_unix
           directory_id, existed = db.register_directory_tx(cnn, abs, now)
-          db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge) { |tag| ttls[tag] }
+          db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge, tag_ids: tag_ids) { |tag| ttls[tag] } unless ttls.empty?
           existed ? (updated += 1) : (added += 1)
-          if (remote = entry.remote.presence) && !clonable.has_key?(abs) && absent?(abs)
+          if collect_remotes && (remote = entry.remote.presence) && !clonable.has_key?(abs) && absent?(abs)
             clonable[abs] = remote
           end
         rescue ex : Doma::ValidationError

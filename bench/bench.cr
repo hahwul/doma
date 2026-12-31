@@ -79,6 +79,8 @@ with_seeded_db do |db|
   puts ""
   puts "Aggregate operations:"
   time("export snapshot") { Doma::Exporter.build(db).entries.size }
+  time("pin targets") { db.pin_targets(["tag-3"], [] of String).size }
+  time("first and count") { db.first_and_count(Doma::Database::SortBy::Recent) }
   time("all_tags") { db.all_tags.size }
   time("stats(top=10, recent=5, used=5)") { db.stats }
   time("dead_paths") { db.dead_paths.size }
@@ -91,4 +93,27 @@ with_seeded_db do |db|
     parsed = Doma::TUI::Query.parse(query)
     time("filter(#{query.inspect})", runs: 21) { Doma::TUI::Query.filter(entries, parsed).size }
   end
+end
+
+# Keep input construction outside the allocation sample. Fetch one
+# visible row as the picker does, retaining the result through measurement.
+def sample_allocations(label : String, &)
+  GC.collect
+  before = GC.stats.total_bytes
+  elapsed = Time.measure { yield }
+  bytes = GC.stats.total_bytes - before
+  puts "  #{label}  #{fmt(elapsed)}  #{bytes} bytes allocated"
+end
+
+puts
+puts "Large catalog (100,000 paths)"
+paths = Array.new(100_000) { |i| "/work/projects/prefix/checkout-#{i + 100000}/src" }
+rows = paths.map_with_index { |path, i| Doma::Entry.new(i.to_i64, "abc", path, "src", ["ruby"]) }
+sample_allocations("Rank and display a match") do
+  matches = Doma::TUI::Query::Results.new(rows, "work path:src")
+  raise "unexpected picker results" if matches.size != rows.size || matches[10].positions.empty?
+end
+sample_allocations("Suggest a similar path") do
+  guess = Doma::Suggester.suggest("/work/projects/prefix/checkout-12345x/src", paths)
+  raise "unexpected suggestion" unless guess == "/work/projects/prefix/checkout-123450/src"
 end

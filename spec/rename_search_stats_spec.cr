@@ -374,3 +374,20 @@ describe "Grouped stats" do
     end
   end
 end
+
+describe "Live tag counts" do
+  it "keeps orphan and expired-only tags out of both ranking modes" do
+    with_temp_db do |db|
+      db.db.exec "INSERT INTO tags(name, created_at) VALUES ('orphan', 1)"
+      now = Time.utc.to_unix
+      db.add("/stats/a", ["dev/a", "dev/b"], validate_path: false)
+      db.add("/stats/b", ["dev/a"], validate_path: false, expires_at: now + 3600)
+      db.stats(group_prefix: true).top_tags.map(&.count).should eq([3_i64])
+      db.add("/stats/c", ["dev/a", "gone"], validate_path: false, expires_at: now - 1)
+      db.all_tags.map(&.name).should eq(["dev/a", "dev/b"])
+      db.stats.top_tags.map(&.count).should eq([2_i64, 1_i64])
+      db.stats(group_prefix: true).top_tags.map(&.count).should eq([3_i64])
+      db.stats.total_tags.should eq(2)
+    end
+  end
+end

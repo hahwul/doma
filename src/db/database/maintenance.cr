@@ -120,7 +120,7 @@ class Doma::Database
   # trash, but can skip all tag and deadline reads. Keep the original
   # order and only retain a batch of current identities at a time.
   def remove_permanently!(candidates : Array(RemovalTarget), *, missing_only : Bool) : Array(RemovalTarget)
-    selected = [] of RemovalTarget
+    selected = Array(RemovalTarget).new(candidates.size)
     return selected if candidates.empty?
     transaction do |cnn|
       Sql.each_batch(candidates) do |batch|
@@ -145,15 +145,17 @@ class Doma::Database
   # the id, and replacing a registration can reuse its path. Neither is the
   # row the caller selected. Never wait for the trash lock inside this block.
   def remove_selected!(candidates : Array(Entry) | Array(RemovalTarget), *, missing_only : Bool, &) : Array(Entry)
-    selected = [] of Entry
+    selected = Array(Entry).new(candidates.size)
     return selected if candidates.empty?
     transaction do |cnn|
+      # A repeated ID may straddle two SQLite batches. Resolve its
+      # final requested identity once, preserving first-seen order.
       expected = candidates.to_h { |e| {e.id, {e.path, e.short_id}} }
       Sql.each_batch(expected.keys) do |batch|
         scope = "WHERE d.id IN (#{Sql.placeholders_for(batch.size)})"
         # Preserve argv order across the SQL lookup. Bare trash restore
         # must undo the last argument even when it has the lowest row id.
-        by_id = {} of Int64 => Entry
+        by_id = Hash(Int64, Entry).new(initial_capacity: batch.size)
         each_tagged_entry(cnn, scope, batch, "ORDER BY d.id") do |entry|
           next unless expected[entry.id] == {entry.path, entry.short_id}
           next if missing_only && !missing_directory?(entry.path)

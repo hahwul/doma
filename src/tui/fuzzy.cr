@@ -65,10 +65,10 @@ module Doma
 
         # Append this term's indices to the caller's scratch buffer.
         # A miss may leave a partial match, discarded with the row.
-        def append_score(target : String, positions : Array(Int32)) : Int32?
+        def append_score(target : String, positions : Array(Int32)?) : Int32?
           return 0 if @chars.empty?
           return if @chars.size > target.bytesize
-          start = positions.size
+          first_offset = 0
           matched = 0
           wanted = @chars.first
 
@@ -77,6 +77,7 @@ module Doma
           last_index = -1
           previous = '\0'
 
+          byte_offset = 0
           target.each_char_with_index do |char, index|
             if (char.ascii? ? char.downcase(:ascii) : char.downcase) == wanted
               total += MATCH
@@ -88,30 +89,27 @@ module Doma
                 total += CONSECUTIVE if gap == 0
                 gap_total += gap
               else
+                first_offset = byte_offset
                 total += index == 0 ? START : -LEAD_GAP
               end
 
               last_index = index
-              positions << index
+              positions.try(&.push(index))
               matched += 1
               break if matched == @chars.size
               wanted = @chars[matched]
             end
+            byte_offset += char.bytesize if matched.zero?
             previous = char
           end
           return unless matched == @chars.size
 
           total -= Math.min(gap_total * GAP_PENALTY, GAP_CAP)
           # Greedy matches are strictly increasing, so only the first matters.
-          total += BASENAME if @basename_bonus && positions[start] >= basename_start(target)
+          if @basename_bonus
+            total += BASENAME unless target.byte_index('/', first_offset)
+          end
           total
-        end
-
-        # Codepoint index of the first character of the basename — one past the
-        # last `/`, or 0 when the target has no separator.
-        private def basename_start(target : String) : Int32
-          idx = target.rindex('/')
-          idx ? idx + 1 : 0
         end
       end
     end

@@ -1,3 +1,4 @@
+require "levenshtein"
 require "./spec_helper"
 
 describe Doma::Suggester do
@@ -139,6 +140,21 @@ describe "Database#move_path" do
       ensure
         FileUtils.rm_rf(tmp)
       end
+    end
+  end
+end
+
+describe Doma::Suggester do
+  it "agrees with full edit distance over shared prefixes, edges and ties" do
+    random = Random.new(42)
+    1000.times do |i|
+      alphabet = i.even? ? "abc".chars : "a한é".chars
+      names = Array.new(24) { String.build { |io| random.rand(0..13).times { io << alphabet.sample(random) } } }
+      input = names.shift
+      next if input.empty?
+      limit = input.size <= 3 ? 1 : input.size <= 6 ? 2 : 3
+      best = names.min_of { |name| {Levenshtein.distance(input, name), name} }
+      Doma::Suggester.suggest(input, names).should eq(best[0] <= limit ? best[1] : nil)
     end
   end
 end

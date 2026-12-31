@@ -248,3 +248,66 @@ describe "Tag projection and deadline ordering" do
     end
   end
 end
+
+describe "Recent listing projection" do
+  it "pairs signed deadlines and sorted punctuation tags without losing expired or empty paths" do
+    with_temp_db do |db|
+      db.add("/compact/a", ["work:core", "C++"], validate_path: false, expires_at: -1_i64)
+      db.add("/compact/a", ["z"], validate_path: false, expires_at: Int64::MAX)
+      db.add("/compact/b", [] of String, validate_path: false)
+      db.add("/compact/c", ["gone"], validate_path: false, expires_at: 1_i64)
+      [nil, 2_i64].each do |cutoff|
+        rows = [] of Doma::Entry
+        db.each_listing(sort: Doma::Database::SortBy::Recent, active_at: cutoff, paths: Set{"/compact/a", "/compact/b", "/compact/c"}) { |row| rows << row }
+        rows.map(&.path).should eq(%w[/compact/a /compact/b /compact/c])
+        rows.first.tags.should eq(cutoff ? ["z"] : %w[C++ work:core z])
+        rows.first.expirations.try(&.["z"]).should eq(Int64::MAX)
+        rows.last.tags.should eq(cutoff ? [] of String : ["gone"])
+      end
+    end
+  end
+end
+
+describe "Picker aggregates" do
+  it "counts live matches once and preserves the path tie break" do
+    with_temp_db do |db|
+      db.first_and_count(Doma::Database::SortBy::Recent).should eq({nil, 0_i64})
+      %w[z b c].each { |name| db.add("/picker/#{name}", %w[x y], validate_path: false) }
+      db.add("/picker/a", %w[x], validate_path: false, expires_at: 1_i64)
+      db.first_path_and_count(%w[x], [] of String, false, Set(String).new).should eq({"/picker/b", 3_i64})
+      db.first_path_and_count(%w[x], %w[y], true, Set(String).new).should eq({"/picker/a", 1_i64})
+      db.first_and_count(Doma::Database::SortBy::Recent).should eq({"/picker/a", 4_i64})
+      db.bump_used!("/picker/z")
+      db.first_and_count(Doma::Database::SortBy::Recent).should eq({"/picker/z", 4_i64})
+    end
+  end
+end
+
+describe "Removal identity conflicts" do
+  it "rejects stale duplicate identities even across the SQL bind boundary" do
+    with_temp_db do |db|
+      db.add("/identity", %w[a], validate_path: false)
+      id = db.removal_target("/identity") || raise "missing test registration"
+      candidates = Array.new(Doma::Sql::MAX_BINDS, id)
+      candidates << id.copy_with(path: "/moved")
+      db.remove_selected!(candidates, missing_only: false) { raise "unexpected deletion" }.should be_empty
+      db.path_registered?("/identity").should be_true
+    end
+  end
+end
+
+describe "Projected pins" do
+  it "respects repeated literals, expired exclusions and stale identities" do
+    with_temp_db do |db|
+      db.add("/pin/a", %w[dev js], validate_path: false)
+      db.add("/pin/a", %w[old], validate_path: false, expires_at: 1_i64)
+      db.add("/pin/b", %w[dev js old], validate_path: false)
+      db.add("/pin/c", %w[dev js], validate_path: false)
+      matches = db.pin_targets(%w[dev js dev], %w[old])
+      matches.map(&.path).should eq(%w[/pin/a /pin/c])
+      db.move_path("/pin/c", "/pin/other", validate_path: false)
+      expect_raises(Doma::ConflictError) { db.pin("snapshot", matches, 60_i64) }
+      db.tag_exists?("snapshot").should be_false
+    end
+  end
+end

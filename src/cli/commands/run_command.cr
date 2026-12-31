@@ -160,7 +160,7 @@ module Doma::CLI
         no_targets!(db, tags, excludes, any_tags) if matches.empty?
         matches
       end
-      return preview(targets.map(&.path), tags, excludes, any_tags, cmd_args, json_mode) if dry_run
+      return preview(targets, tags, excludes, any_tags, cmd_args, json_mode) if dry_run
 
       cmd = cmd_args.first
       cmd_rest = cmd_args[1..]
@@ -171,7 +171,8 @@ module Doma::CLI
       # tally, and leave the rest in @failed for `doma run @failed` to
       # resume — even when the child handles the signal itself and lives
       # on: a Ctrl-C always ends the sweep. A second one quits outright.
-      @not_passed = targets.to_set(&.path)
+      @not_passed = Set(String).new(targets.size)
+      targets.each { |target| @not_passed << target.path }
       # Not `Process.on_terminate`: that also catches TERM and HUP, which
       # should keep killing doma outright.
       # ameba:disable Lint/SignalTrap
@@ -288,13 +289,13 @@ module Doma::CLI
       puts
     end
 
-    private def preview(paths : Array(String), tags : Array(String), excludes : Array(String), any_tags : Set(String), cmd_args : Array(String), json_mode : Bool)
+    private def preview(paths : Array(String) | Array(Entry), tags : Array(String), excludes : Array(String), any_tags : Set(String), cmd_args : Array(String), json_mode : Bool)
       if json_mode
         # Preview rows carry no exit code — nothing ran. `dry_run` is
         # always present (in both modes) so a consumer can tell a
         # preview from a result without inspecting which keys exist.
         JSON.build(STDOUT) do |json|
-          json.array { paths.each { |path| {path: path, dry_run: true}.to_json(json) } }
+          json.array { paths.each { |path| {path: path.is_a?(String) ? path : path.path, dry_run: true}.to_json(json) } }
         end
         puts
         return
@@ -310,7 +311,7 @@ module Doma::CLI
         end
         STDERR.puts Doma::TUI::Text.sanitize("[dry-run] would run `#{Process.quote(cmd_args)}` in #{paths.size} #{noun} tagged #{scope}")
       end
-      paths.each { |path| puts path }
+      paths.each { |path| puts(path.is_a?(String) ? path : path.path) }
     end
 
     # End the way an interrupted program should: by the signal itself, so a
@@ -393,19 +394,18 @@ module Doma::CLI
     private def run_json(targets : Array(Entry), cmd : String, cmd_rest : Array(String), parallel : Bool, jobs : Int32?, stop_on_fail : Bool) : Int32
       spool = RunSpool.new
       results = if parallel
-                  # `map`, not `each_completed`: it slots each result back
-                  # at the item's original index, so out-of-order
-                  # completion still produces an input-ordered array.
-                  # Nothing here wants live progress — the rows only get
-                  # serialized once the whole sweep is in.
+                  # Workers write independent slots in input order.
                   j = jobs || Doma::Parallel.default_jobs
-                  Doma::Parallel.map(targets, j) do |entry|
-                    run_one(cmd, cmd_rest, entry, attach_stdin: false, spool: spool).tap do |r|
+                  slots = Array(RunResult).new(targets.size, RunResult.new(NOT_RUN, "", ""))
+                  Doma::Parallel.each_index(targets.size, j) do |i|
+                    entry = targets[i]
+                    slots[i] = run_one(cmd, cmd_rest, entry, attach_stdin: false, spool: spool).tap do |r|
                       # Pruned the moment it passes, so a forced second
                       # Ctrl-C mid-sweep doesn't record it in @failed.
                       @not_passed.delete(entry.path) if r.exit_code == 0
                     end
                   end
+                  slots
                 else
                   collected = Array(RunResult).new(stop_on_fail ? 0 : targets.size)
                   targets.each do |entry|

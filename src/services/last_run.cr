@@ -22,6 +22,12 @@ module Doma
       Logger.debug "could not record last run: #{ex.message}"
     end
 
+    def failed_set : Set(String)
+      File.open(path) { |file| Set(String).from_json(file) }
+    rescue
+      Set(String).new
+    end
+
     def failed : Array(String)
       File.open(path) { |file| Array(String).from_json(file) }
     rescue

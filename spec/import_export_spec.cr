@@ -616,3 +616,17 @@ describe "Streamed YAML snapshots" do
     end
   end
 end
+
+describe Doma::Exporter do
+  it "quotes reserved strings in streamed YAML including expiry keys" do
+    with_temp_db do |db|
+      db.add("/yaml/true", %w[123 null false 1.5], validate_path: false, expires_at: Time.utc.to_unix + 60)
+      io = IO::Memory.new
+      Doma::Exporter.write(db, Doma::Exporter::Format::Yaml, io)
+      row = YAML.parse(io.to_s)["entries"][0]
+      row["basename"].as_s.should eq("true")
+      row["tags"].as_a.map(&.as_s).should eq(%w[1.5 123 false null])
+      row["expirations"]["123"].as_i64.should be > 0
+    end
+  end
+end

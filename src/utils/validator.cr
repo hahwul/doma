@@ -6,9 +6,20 @@ module Doma
   module Validator
     extend self
 
-    TAG_PATTERN  = /\A[A-Za-z0-9][A-Za-z0-9_.\-+:\/]{0,63}\z/
     MAX_TAG_LEN  =   64
     MAX_PATH_LEN = 4096
+
+    private def alphanumeric?(c : UInt8) : Bool
+      '0'.ord <= c <= '9'.ord || 'A'.ord <= c <= 'Z'.ord || 'a'.ord <= c <= 'z'.ord
+    end
+
+    private def tag_byte?(c : UInt8) : Bool
+      alphanumeric?(c) || !"_.-+:/".byte_index(c).nil?
+    end
+
+    private def valid_spelling?(tag : String) : Bool
+      0 < tag.bytesize <= MAX_TAG_LEN && alphanumeric?(tag.byte_at(0)) && tag.each_byte.all? { |c| tag_byte?(c) }
+    end
 
     # Returns the canonicalized tag or raises ValidationError.
     def tag!(raw : String) : String
@@ -20,14 +31,14 @@ module Doma
       if cleaned.bytesize > MAX_TAG_LEN
         raise ValidationError.new("tag '#{cleaned}' exceeds #{MAX_TAG_LEN} bytes")
       end
-      unless cleaned.matches?(TAG_PATTERN)
+      unless valid_spelling?(cleaned)
         raise ValidationError.new(
           "tag '#{cleaned}' is invalid (allowed: A-Z a-z 0-9 . _ - + : / starting alphanumeric)"
         )
       end
       # `/` is a hierarchy separator (see `tags --tree`), so an empty
       # segment is meaningless and renders as a blank/`/` node in the
-      # tree. The pattern already blocks a leading slash (must start
+      # tree. The spelling check blocks a leading slash (must start
       # alphanumeric); reject the trailing-`/` and doubled-`//` cases too
       # rather than persist a tag the tree view can't display sanely.
       if cleaned.ends_with?('/') || cleaned.includes?("//")
@@ -80,18 +91,21 @@ module Doma
     def sanitize_tag(raw : String) : String?
       return if raw.empty?
       # A valid basename needs no substitutions or truncation.
-      return raw if raw.matches?(TAG_PATTERN) && !raw.ends_with?('/') && !raw.includes?("//")
-      cleaned = raw.gsub(/[^A-Za-z0-9_.\-+:\/]/, "")
-      cleaned = cleaned.lstrip("._-+:/")
-      # Collapse doubled slashes so a derived name never yields an empty
-      # path segment — matching the rule `tag!` now enforces. Trailing
-      # slashes are dropped both here and after the length trim, since the
-      # cut can land on a `/` and re-expose one.
-      cleaned = cleaned.gsub(%r{/{2,}}, "/").rstrip("/")
-      return if cleaned.empty?
-      cleaned = cleaned[0, MAX_TAG_LEN].rstrip("/")
-      return if cleaned.empty?
-      cleaned
+      return raw if valid_spelling?(raw) && !raw.ends_with?('/') && !raw.includes?("//")
+      # All accepted characters are ASCII. Discard unsupported bytes
+      # and leading punctuation before truncating, coalescing slashes.
+      cleaned = String.build(MAX_TAG_LEN) do |io|
+        slash = false
+        raw.each_byte do |c|
+          next unless io.empty? ? alphanumeric?(c) : tag_byte?(c)
+          next if slash && c == '/'.ord
+          slash = c == '/'.ord
+          io.write_byte(c)
+          break if io.bytesize == MAX_TAG_LEN
+        end
+      end
+      cleaned = cleaned.rchop('/')
+      cleaned unless cleaned.empty?
     end
 
     # `~`/absolute-aware `File.expand_path` that survives a deleted cwd.

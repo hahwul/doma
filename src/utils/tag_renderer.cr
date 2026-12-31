@@ -19,18 +19,20 @@ module Doma
       String.build { |io| write(io, tag, expires_at, color) }
     end
 
-    def write(io : IO, tag : String, expires_at : Int64?, color : Bool) : Nil
+    def write(io : IO, tag : String, expires_at : Int64?, color : Bool, now : Int64? = nil) : Nil
       if color
         io << "##{tag}".colorize(:yellow)
       else
         io << '#' << tag
       end
       return unless expires_at
-      remaining = Doma::Duration.humanize_remaining(expires_at)
+      cutoff = now || Time.utc.to_unix
       if color
+        remaining = Doma::Duration.humanize_remaining(expires_at, cutoff)
         io << "~#{remaining}".colorize(remaining == "expired" ? :red : :dark_gray)
       else
-        io << '~' << remaining
+        io << '~'
+        expires_at <= cutoff ? io << "expired" : Doma::Duration.write_compact(io, expires_at - cutoff)
       end
     end
   end

@@ -166,3 +166,17 @@ describe Doma::TUI::Query do
     Doma::TUI::Query::Results.new(rows, " tag:   id:  ").map(&.entry).should eq(rows)
   end
 end
+
+describe Doma::TUI::Query::Results do
+  it "renders the same ranks and positions on demand as an eager pass" do
+    rows = Array.new(200) { |i| entry("/한/#{i}/e\u0301-aBa", [i.even? ? "dev" : "ops"]) }
+    ["ab", "tag:dev é path:a", "한 b a", "path:1", "missing"].each do |query|
+      visible = Doma::TUI::Query::Results.new(rows, query)
+      expected = Doma::TUI::Query.filter(rows, Doma::TUI::Query.parse(query))
+      visible.to_a.should eq(expected)
+      next if visible.empty?
+      visible[0].positions.clear
+      visible[0].should eq(expected[0])
+    end
+  end
+end

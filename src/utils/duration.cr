@@ -69,19 +69,25 @@ module Doma
 
     # `delta` seconds in the compact `Nu` form ("3d", "5m", …).
     def compact(delta : Int64, *, years : Bool = false) : String
+      String.build { |io| write_compact(io, delta, years: years) }
+    end
+
+    def write_compact(io : IO, delta : Int64, *, years : Bool = false) : Nil
       COMPACT_UNITS.each do |(secs, unit)|
         next if unit == "y" && !years
-        return "#{delta // secs}#{unit}" if delta >= secs
+        if delta >= secs
+          io << (delta // secs) << unit
+          return
+        end
       end
-      "#{delta}s"
+      io << delta << 's'
     end
 
     # Render the time between now and `expires_at` in the same compact
     # `Nu` form the parser accepts ("3d", "5m", …) so users can tell at
     # a glance what's about to lapse. Past expirations come back as
     # "expired" rather than a negative number.
-    def humanize_remaining(expires_at : Int64) : String
-      now = Time.utc.to_unix
+    def humanize_remaining(expires_at : Int64, now : Int64 = Time.utc.to_unix) : String
       # Compare before subtracting: `Int64::MIN - now` would overflow.
       return "expired" if expires_at <= now
       compact(expires_at - now)

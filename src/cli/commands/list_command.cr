@@ -123,8 +123,9 @@ module Doma::CLI
       end
       parser.parse(args)
 
-      query = positional.empty? ? nil : positional.join(" ")
+      query = positional.size <= 1 ? positional.first? : positional.join(" ")
       tags.uniq!
+      excludes.uniq!
 
       if pick_mode && (json_mode || paths_only)
         raise Doma::ValidationError.new("--pick is incompatible with --json / --paths / -0")
@@ -154,7 +155,7 @@ module Doma::CLI
         tag_ex, set_ex = SweepArgs.split_sets(excludes)
         # Validate every glob before writing a streaming JSON prefix.
         (tag_in + tag_ex).each { |pattern| Doma::TagGlob.validate!(pattern) }
-        filter = Filter.new(tag_in, tag_ex, any_tags, query.try(&.unicode_normalize(:nfc).downcase))
+        filter = Filter.new(tag_in, tag_ex, any_tags, query.try { |text| Doma::Entry.search_text(text) })
         failed = SweepArgs::FailedFilter.new(set_in, set_ex)
         dynamic = !branch.nil? || !set_in.empty? || !set_ex.empty?
         git_sets = !branch.nil? || {set_in, set_ex}.any? { |sets| sets.any? { |name| name != "@failed" } }
@@ -169,10 +170,17 @@ module Doma::CLI
             first = nil
             count = 0
             first_only = mode.first? && Doma::Logger.quiet?
-            each_pick_path(db, filter, pick_query, by, include_expired, first_only) do |path|
-              first ||= path
-              count += 1
-              break if first_only
+            if !first_only && !query && !pick_query && tag_in.empty? && tag_ex.empty? && any_tags.empty?
+              first, count = db.first_and_count(mode.auto? ? Doma::Database::SortBy::Path : by)
+            elsif !first_only && !query && !pick_query && (by.path? || mode.auto?) &&
+                  SweepArgs.project_paths?(tag_in, tag_ex, any_tags) && !tag_in.any? { |name| Doma::TagGlob.pattern?(name) }
+              first, count = db.first_path_and_count(tag_in, tag_ex, include_expired, any_tags)
+            else
+              each_pick_path(db, filter, pick_query, by, include_expired, first_only) do |path|
+                first ||= path
+                count += 1
+                break if first_only
+              end
             end
             if chosen = first
               return emit_noninteractive(db, chosen, count, tags, mode.first?)
@@ -197,21 +205,40 @@ module Doma::CLI
             STDOUT << path << sep
             written = true
           end
-          # A miss still needs the usual hints, including expired matches.
+          return if written
+          if tag_in.empty? && tag_ex.empty? && any_tags.empty?
+            return report_empty(db, tags, excludes, any_tags, query, 0_i64)
+          end
+        end
+
+        if paths_only && stream && !dynamic && query
+          db.each_search_row(tag_in, by, include_expired, any_tags, order_tags: false) do |entry|
+            next unless filter.matches?(entry)
+            STDOUT << entry.path << sep
+            written = true
+          end
+          # An empty result still needs a TTL-aware explanation.
           return if written
         end
 
         now = Time.utc.to_unix
         if json_mode && stream
-          JSON.build(STDOUT) do |json|
+          buffer = IO::Memory.new(32 * 1024)
+          JSON.build(buffer) do |json|
             json.array do
+              accept_all = !dynamic && !query && tag_in.empty? && tag_ex.empty? && any_tags.empty?
               cutoff = include_expired ? nil : now
               db.each_listing(tag_in, by, any_tags: any_tags, paths: failed.scope, active_at: cutoff) do |entry|
-                next unless failed.matches?(entry.path)
-                write_row(json, entry, check_existence) if filter.matches?(entry)
+                next unless accept_all || (failed.matches?(entry.path) && filter.matches?(entry))
+                write_row(json, entry, check_existence)
+                if buffer.size >= 32 * 1024
+                  STDOUT.write(buffer.to_slice)
+                  buffer.clear
+                end
               end
             end
           end
+          STDOUT.write(buffer.to_slice)
           puts
           return
         end
@@ -248,7 +275,7 @@ module Doma::CLI
 
           written = true
           missing += 1 if count_missing && gone?(entry.path)
-          output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
+          output_row(entry, groups, json_mode, paths_only, check_existence, color, sep, now)
         end
 
         if git_sets || pick_mode
@@ -273,7 +300,7 @@ module Doma::CLI
           end
           entries.each do |entry|
             missing += 1 if count_missing && gone?(entry.path)
-            output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
+            output_row(entry, groups, json_mode, paths_only, check_existence, color, sep, now)
           end
         end
 
@@ -312,20 +339,19 @@ module Doma::CLI
       end
 
       def each(&)
-        @buckets.keys.sort!.each do |tag|
-          yield tag, @buckets[tag] unless tag.empty?
-        end
-        @buckets[""]?.try { |rows| yield "", rows }
+        untagged = @buckets.delete("")
+        @buckets.keys.sort!.each { |tag| yield tag, @buckets[tag] }
+        yield "", untagged if untagged
       end
     end
 
     # Ungrouped JSON is written directly inside its array.
-    private def output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
+    private def output_row(entry, groups, json_mode, paths_only, check_existence, color, sep, now)
       unless groups
         if paths_only
           STDOUT << entry.path << sep
         else
-          write_text_row(STDOUT, entry, check_existence, color)
+          write_text_row(STDOUT, entry, check_existence, color, now)
           STDOUT.puts
         end
         return
@@ -335,7 +361,7 @@ module Doma::CLI
       elsif json_mode
         groups.add(entry.tags, JSON.build { |json| write_row(json, entry, check_existence) })
       else
-        groups.add(entry.tags, String.build { |io| write_text_row(io, entry, check_existence, color) })
+        groups.add(entry.tags, String.build { |io| write_text_row(io, entry, check_existence, color, now) })
       end
     end
 
@@ -417,7 +443,7 @@ module Doma::CLI
       # --query that eliminated every candidate.
       term = pick_query.try { |query| Doma::TUI::Query::Substring.new(query) }
       candidates = matched = false
-      db.each_directory(filter.includes, any_tags: filter.any_tags, sort: by, include_expired: include_expired) do |entry|
+      db.each_search_row(filter.includes, by, include_expired, filter.any_tags, order_tags: !!pick_query.try(&.includes?(' '))) do |entry|
         next unless filter.matches?(entry)
         candidates = true
         next if term && !term.matches?(entry)
@@ -470,7 +496,7 @@ module Doma::CLI
       )
     end
 
-    private def emit_noninteractive(db : Doma::Database, path : String, count : Int32, tags : Array(String), allow_first : Bool)
+    private def emit_noninteractive(db : Doma::Database, path : String, count : Int, tags : Array(String), allow_first : Bool)
       if count > 1 && !allow_first
         raise Doma::Error.new(
           "ambiguous --pick (#{pick_context(tags)} matches #{count} directories) " \
@@ -516,7 +542,7 @@ module Doma::CLI
         if entry = db.find_entry(db.row_path(candidate))
           # find_entry includes expired tags; --pick would never match those.
           active = entry.active_at(Time.utc.to_unix).tags
-          via = active.empty? ? "it has no tags (doma add #{candidate} -t TAG)" : "pick it by tag: #{active.map { |t| "##{t}" }.join(' ')}"
+          via = active.empty? ? "it has no tags (doma add #{candidate} -t TAG)" : "pick it by tag: #{active.join(' ') { |t| "##{t}" }}"
           return "#{entry.path} is already registered; #{via}"
         end
         return "to register this path, run: doma add #{candidate}"
@@ -545,7 +571,7 @@ module Doma::CLI
     # Shared row formatter for the default (non-paths, non-json) output.
     # Extracted so the grouped renderer can prefix each line with two
     # spaces of indent without duplicating the column logic.
-    private def write_text_row(io : IO, e : Doma::Entry, check_existence : Bool, color : Bool) : Nil
+    private def write_text_row(io : IO, e : Doma::Entry, check_existence : Bool, color : Bool, now : Int64) : Nil
       shown = Doma::TUI::Text.sanitize(e.path)
       if color
         io << e.short_id.colorize(:dark_gray) << "  " << shown.colorize(:cyan)
@@ -555,7 +581,7 @@ module Doma::CLI
       io << '\t'
       e.tags.each_with_index do |tag, index|
         io << ' ' unless index.zero?
-        Doma::TagRenderer.write(io, tag, e.expirations.try(&.[tag]?), color)
+        Doma::TagRenderer.write(io, tag, e.expirations.try(&.[tag]?), color, now)
       end
       if check_existence && gone?(e.path)
         io << ' ' << (color ? "[gone]".colorize(:red) : "[gone]")

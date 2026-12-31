@@ -52,14 +52,14 @@ module Doma::CLI
         # clear error. A name already stored is exempt: older versions
         # accepted names today's creation rules reject (`work/`), and rm
         # must still be able to drop them.
-        cleaned_tags = tags.uniq.map do |tag|
+        cleaned_tags = tags.uniq!.map! do |tag|
           Doma::Validator.tag!(tag)
         rescue ex : Doma::ValidationError
           raise ex unless db.tag_exists?(tag)
           tag
         end
 
-        batch = trash_batch(db, positional) if cleaned_tags.empty? && !hard
+        batch = remove_batch(db, positional, hard) if cleaned_tags.empty?
         positional.each do |raw|
           # Accept the same `list`-printed short_id that `cd` does. Only
           # falls back when the token isn't shaped like a path (no `/`,
@@ -72,9 +72,9 @@ module Doma::CLI
                         batch[abs]?
                       elsif candidate = db.removal_target(abs)
                         if hard
-                          db.remove_permanently!([candidate], missing_only: false).first?
+                          db.remove_permanently!([candidate], missing_only: false).first?.try(&.short_id)
                         else
-                          Doma::Trash.remove!(db, [candidate], prune: prune_trash).first?
+                          Doma::Trash.remove!(db, [candidate], prune: prune_trash).first?.try(&.short_id)
                         end
                       end
             if removed
@@ -82,7 +82,7 @@ module Doma::CLI
                 Doma::Logger.success "removed #{abs} (permanent)"
               else
                 prune_trash = false
-                Doma::Logger.success "trashed #{abs} (recover with `doma trash restore #{removed.short_id[0..6]}`)"
+                Doma::Logger.success "trashed #{abs} (recover with `doma trash restore #{removed[0..6]}`)"
               end
             else
               # Same shape as `info <path>` for an unregistered path:
@@ -137,17 +137,18 @@ module Doma::CLI
     # Amortize the journal and fsyncs over an explicit list of stored
     # paths. Fall back before writing for aliases, duplicate paths, misses
     # and short IDs whose resolution can depend on an earlier deletion.
-    private def trash_batch(db : Database, paths : Array(String))
-      return if paths.size < 2 || paths.uniq.size != paths.size
-      return unless paths.all?(&.starts_with?('/'))
+    private def remove_batch(db : Database, paths : Array(String), hard : Bool)
+      return if paths.size < 2 || !paths.all?(&.starts_with?('/'))
+      return if paths.to_set.size != paths.size
       candidates = db.removal_targets(paths)
       return unless candidates
-      Trash.remove!(db, candidates).to_h { |entry| {entry.path, entry} }
+      removed = hard ? db.remove_permanently!(candidates, missing_only: false) : Trash.remove!(db, candidates)
+      removed.to_h { |entry| {entry.path, entry.short_id} }
     end
 
     private def resolve_target(db : Doma::Database, raw : String) : String
-      return raw if File.exists?(raw)
       return raw unless Doma::ShortIdResolver.looks_like?(raw)
+      return raw if File.exists?(raw)
       # A registered hex-named dir that's gone from disk is still that
       # row — don't let its name resolve as another entry's short_id.
       return raw if registered_path?(db, raw)

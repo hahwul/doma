@@ -227,3 +227,15 @@ describe Doma::Validator do
     end
   end
 end
+
+describe Doma::Validator do
+  it "normalizes noisy derived tags with the legacy substitution order" do
+    random = Random.new(88)
+    alphabet = "ab05_.-+//: 한!?#".chars
+    500.times do
+      raw = String.build { |io| random.rand(0..180).times { io << alphabet.sample(random) } }
+      old = raw.gsub(/[^A-Za-z0-9_.\-+:\/]/, "").lstrip("._-+:/").squeeze('/').rstrip('/')
+      Doma::Validator.sanitize_tag(raw).should eq(old[0, 64].rstrip('/').presence)
+    end
+  end
+end
