@@ -315,7 +315,7 @@ module Doma::CLI
         @buckets.keys.sort!.each do |tag|
           yield tag, @buckets[tag] unless tag.empty?
         end
-        yield "", @buckets[""] if @buckets.has_key?("")
+        @buckets[""]?.try { |rows| yield "", rows }
       end
     end
 
