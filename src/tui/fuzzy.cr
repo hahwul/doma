@@ -74,6 +74,7 @@ module Doma
 
           total = 0
           gap_total = 0
+          last_index = -1
           previous = '\0'
 
           target.each_char_with_index do |char, index|
@@ -83,13 +84,14 @@ module Doma
               total += CAMEL if index > 0 && char.uppercase? && previous.lowercase?
 
               if matched > 0
-                gap = index - positions.last - 1
+                gap = index - last_index - 1
                 total += CONSECUTIVE if gap == 0
                 gap_total += gap
               else
                 total += index == 0 ? START : -LEAD_GAP
               end
 
+              last_index = index
               positions << index
               matched += 1
               break if matched == @chars.size
