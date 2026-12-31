@@ -84,6 +84,11 @@ module Doma
       data = pending.to_slice
       # Keep the last possible UTF-8 lead byte and its continuation
       # bytes together so per-block scrub never splits a valid character.
+      if data.last < 0x80
+        @chunks << @spool.store(data)
+        pending.clear
+        return
+      end
       split = data.size - 1
       while split > data.size - 4 && (data[split] & 0xc0) == 0x80
         split -= 1
