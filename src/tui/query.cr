@@ -42,6 +42,7 @@ module Doma
           return if query.empty?
           parsed = Query.parse(query)
           if parsed.terms.empty?
+            return if parsed.tag_includes.empty? && parsed.tag_excludes.empty? && parsed.id_prefixes.empty?
             indices = [] of Int32
             Query.each_candidate(@entries, parsed) { |_, i| indices << i }
             @indices = indices
