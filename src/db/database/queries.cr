@@ -61,7 +61,7 @@ class Doma::Database
         return literal_scope([] of String, [] of String, include_expired, any_tags)
       end
       if selector.is_a?(Array) && selector.size > 1
-        small = selector.first(4).find { |name| !TagGlob.pattern?(name) && sparse_tags?([name]) }
+        small = selector.each.first(4).find { |name| !TagGlob.pattern?(name) && sparse_tags?([name]) }
         tag = small || tag
       end
     end
