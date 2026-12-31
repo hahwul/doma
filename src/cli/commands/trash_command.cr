@@ -179,8 +179,8 @@ module Doma::CLI
     end
 
     private def confirm_purge(older : Int64?, scope_phrase : String, json_mode : Bool) : Int32
-      targets = Doma::Trash.purge_targets(older)
-      pending = targets.size
+      targets = Doma::Trash.purge_targets(older) if STDIN.tty? && STDOUT.tty?
+      pending = targets.try(&.size) || Doma::Trash.purge_count(older)
       return 0 if pending == 0
 
       # Confirmation gate. `rm <path>` writes to the trash by default
@@ -199,7 +199,7 @@ module Doma::CLI
 
       # Purge exactly what the prompt counted: an `rm` in another shell
       # while the prompt waits must stay recoverable.
-      Doma::Trash.empty!(only: targets)
+      Doma::Trash.empty!(only: targets.not_nil!)
     end
 
     private def reject_stray!(stray : Array(String))

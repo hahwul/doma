@@ -245,6 +245,12 @@ module Doma
 
     # Interactive callers release the lock while prompting and later
     # pass this exact snapshot to empty!, including duplicate records.
+    def purge_count(older_seconds : Int64?) : Int32
+      count = 0
+      each_recoverable(older_seconds) { count += 1 }
+      count
+    end
+
     def purge_targets(older_seconds : Int64?) : Array(Entry)
       targets = [] of Entry
       each_recoverable(older_seconds) { |entry| targets << entry }
