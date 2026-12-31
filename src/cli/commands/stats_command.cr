@@ -122,7 +122,8 @@ module Doma::CLI
           previous = at
         end
         shown = Doma::TUI::Text.sanitize(row[:path])
-        puts "  #{timestamp}  #{color ? shown.colorize(:cyan).to_s : shown}"
+        STDOUT << "  " << timestamp << "  "
+        STDOUT.puts(color ? shown.colorize(:cyan) : shown)
       end
     end
   end
