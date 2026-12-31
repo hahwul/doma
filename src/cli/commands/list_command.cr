@@ -125,6 +125,7 @@ module Doma::CLI
 
       query = positional.size <= 1 ? positional.first? : positional.join(" ")
       tags.uniq!
+      excludes.uniq!
 
       if pick_mode && (json_mode || paths_only)
         raise Doma::ValidationError.new("--pick is incompatible with --json / --paths / -0")
