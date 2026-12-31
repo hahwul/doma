@@ -159,7 +159,12 @@ module Doma
           # Only a space can bridge two displayed tags. A leading
           # hash matches the start of an individual tag label.
           if @join
-            labels = entry.tags.join(' ') { |tag| "##{tag}" }
+            labels = String.build do |io|
+              entry.tags.each_with_index do |tag, i|
+                io << ' ' unless i.zero?
+                io << '#' << tag
+              end
+            end
             Entry.search_text(labels).includes?(@term)
           elsif prefix = @prefix
             entry.tags.any? do |tag|
