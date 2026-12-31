@@ -506,7 +506,7 @@ class Doma::Database
     # Filter out never-used rows (last_used_at = 0) so a fresh DB
     # doesn't show a meaningless "Most used" section listing things
     # the user has never actually opened.
-    most_used = @db.query_all(
+    most_used = used_n.zero? ? [] of NamedTuple(path: String, last_used_at: Int64) : @db.query_all(
       <<-SQL, used_n, as: {path: String, last_used_at: Int64}
         SELECT path, last_used_at
         FROM directories
