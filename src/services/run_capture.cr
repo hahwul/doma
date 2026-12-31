@@ -114,7 +114,10 @@ module Doma
 
     def to_json(json : JSON::Builder) : Nil
       json.string do |io|
-        @chunks.each { |chunk| io << @spool.load(chunk).scrub }
+        @chunks.each do |chunk|
+          text = @spool.load(chunk)
+          io << (text.ascii_only? ? text : text.scrub)
+        end
       end
     end
   end
