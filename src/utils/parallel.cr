@@ -65,6 +65,17 @@ module Doma
     private def each_index(size : Int32, jobs : Int32, &block : Int32 ->) : Nil
       return if size.zero?
       cap = jobs.clamp(1, size)
+      if cap == 1
+        # Match the worker pool: drain the input, then raise the first error.
+        first_error = nil
+        size.times do |index|
+          block.call(index)
+        rescue ex
+          first_error ||= ex
+        end
+        first_error.try { |error| raise error }
+        return
+      end
       cursor = Atomic(Int64).new(0_i64)
       # Each worker claims increasing indices, so only its first error
       # can win. Send one completion per worker, even on failure.
