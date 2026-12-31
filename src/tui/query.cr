@@ -92,7 +92,7 @@ module Doma
       # order — so an empty query preserves the caller's ordering (recency).
       def filter(entries : Array(Entry), parsed : Parsed) : Array(Scored)
         patterns = parsed.terms.map { |term| Fuzzy::Pattern.new(term.text, basename_bonus: !term.path_only) }
-        scored = [] of Scored
+        scored = patterns.empty? && parsed.tag_includes.empty? && parsed.id_prefixes.empty? && parsed.tag_excludes.empty? ? Array(Scored).new(entries.size) : [] of Scored
         capacity = parsed.terms.sum(&.text.size)
         # A rejected path leaves no retained highlights. Transfer
         # ownership of the buffer only when a match survives.
