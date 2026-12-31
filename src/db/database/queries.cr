@@ -405,6 +405,18 @@ class Doma::Database
     end
   end
 
+  private record Candidates, source : DB::Database | DB::Connection, sql : String do
+    include Enumerable(String)
+
+    def each(&)
+      source.query_each(sql) { |row| yield row.read(String) }
+    end
+  end
+
+  def path_hint(path : String, source = @db)
+    Suggester.hint_for(path, Candidates.new(source, "SELECT path FROM directories"))
+  end
+
   def path_registered?(path : String) : Bool
     !@db.query_one?("SELECT 1 FROM directories WHERE path = ?", path, as: Int64).nil?
   end

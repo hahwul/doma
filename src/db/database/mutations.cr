@@ -248,10 +248,9 @@ class Doma::Database
       cnn = tx.connection
       old_id = cnn.query_one?("SELECT id FROM directories WHERE path = ?", old_abs, as: Int64)
       unless old_id
-        known = cnn.query_all("SELECT path FROM directories", as: String)
         raise NotFoundError.new(
           "path not registered: #{old_abs}",
-          hint: Suggester.hint_for(old_abs, known)
+          hint: path_hint(old_abs, cnn)
         )
       end
 

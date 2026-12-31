@@ -74,7 +74,7 @@ module Doma::CLI
         unless db.path_registered?(old_abs)
           raise Doma::NotFoundError.new(
             "path not registered: #{old_abs}",
-            hint: Doma::Suggester.hint_for(old_abs, db.directories.map(&.path))
+            hint: db.path_hint(old_abs)
           )
         end
 
