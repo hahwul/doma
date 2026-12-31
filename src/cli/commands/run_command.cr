@@ -407,7 +407,7 @@ module Doma::CLI
                     end
                   end
                 else
-                  collected = [] of RunResult
+                  collected = Array(RunResult).new(stop_on_fail ? 0 : targets.size)
                   targets.each do |entry|
                     break if @interrupted
                     # stdin stays closed even sequentially: a captured run
