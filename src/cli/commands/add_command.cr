@@ -13,7 +13,29 @@ require "../../utils/validator"
 
 module Doma::CLI
   class AddCommand
-    private alias JsonRow = Hash(String, String | Bool | Int64 | Array(String))
+    private record JsonRow, input : String, result : Registration | String, hint : String? = nil do
+      def write(json, dry_run, expires_at)
+        json.object do
+          json.field "input", input
+          item = result
+          if item.is_a?(String)
+            json.field "error", item
+            hint.try { |text| json.field "hint", text }
+          else
+            json.field "path", item.path
+            item.short_id.try { |id| json.field "short_id", id }
+            json.field "tags", item.tags
+            json.field "derived_tags", item.derived
+            json.field "dry_run", true if dry_run
+            json.field "unchanged", item.unchanged?
+            unless dry_run
+              json.field "dry_run", false
+              expires_at.try { |deadline| json.field "expires_at", deadline }
+            end
+          end
+        end
+      end
+    end
 
     # Bound writer lock duration and the number of pending results.
     private WRITE_BATCH = 64
@@ -122,7 +144,7 @@ module Doma::CLI
       # Successful validation is shared across the entire batch.
       validated = nil
       with_registry(dry_run) do |db|
-        results = [] of JsonRow
+        results = Array(JsonRow).new(json_mode ? positional.size : 0)
         failures = 0
         positional.each_slice(WRITE_BATCH, reuse: true) do |paths|
           # Do filesystem checks, Git probes and trash lookups before
@@ -150,19 +172,7 @@ module Doma::CLI
               failures += 1
               report_error(path, item, positional.size, json_mode ? results : nil)
             elsif json_mode
-              row = JsonRow{"input" => path, "path" => item.path}
-              item.short_id.try { |id| row["short_id"] = id }
-              row["tags"] = item.tags
-              row["derived_tags"] = item.derived
-              if dry_run
-                row["dry_run"] = true
-                row["unchanged"] = item.unchanged?
-              else
-                row["unchanged"] = item.unchanged?
-                row["dry_run"] = false
-                expires_at.try { |exp| row["expires_at"] = exp }
-              end
-              results << row
+              results << JsonRow.new(path, item)
             elsif !Doma::Logger.quiet?
               summary = summarize(item.user_tags, item.derived, ttl_label)
               if dry_run
@@ -177,7 +187,9 @@ module Doma::CLI
           end
         end
         if json_mode
-          results.to_json(STDOUT)
+          JSON.build(STDOUT) do |json|
+            json.array { results.each { |row| row.write(json, dry_run, expires_at) } }
+          end
           puts
         end
         exit 2 if failures > 0
@@ -257,9 +269,7 @@ module Doma::CLI
     private def report_error(path, ex, batch_size, results)
       message = format_failure(path, ex, batch_size)
       if results
-        row = JsonRow{"input" => path, "error" => message}
-        ex.hint.try { |hint| row["hint"] = hint }
-        results << row
+        results << JsonRow.new(path, message, ex.hint)
       else
         Doma::Logger.error message
         ex.hint.try { |hint| Doma::Logger.detail(hint) }
