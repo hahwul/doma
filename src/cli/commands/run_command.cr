@@ -393,19 +393,18 @@ module Doma::CLI
     private def run_json(targets : Array(Entry), cmd : String, cmd_rest : Array(String), parallel : Bool, jobs : Int32?, stop_on_fail : Bool) : Int32
       spool = RunSpool.new
       results = if parallel
-                  # `map`, not `each_completed`: it slots each result back
-                  # at the item's original index, so out-of-order
-                  # completion still produces an input-ordered array.
-                  # Nothing here wants live progress — the rows only get
-                  # serialized once the whole sweep is in.
+                  # Workers write independent slots in input order.
                   j = jobs || Doma::Parallel.default_jobs
-                  Doma::Parallel.map(targets, j) do |entry|
-                    run_one(cmd, cmd_rest, entry, attach_stdin: false, spool: spool).tap do |r|
+                  slots = Array(RunResult).new(targets.size, RunResult.new(NOT_RUN, "", ""))
+                  Doma::Parallel.each_index(targets.size, j) do |i|
+                    entry = targets[i]
+                    slots[i] = run_one(cmd, cmd_rest, entry, attach_stdin: false, spool: spool).tap do |r|
                       # Pruned the moment it passes, so a forced second
                       # Ctrl-C mid-sweep doesn't record it in @failed.
                       @not_passed.delete(entry.path) if r.exit_code == 0
                     end
                   end
+                  slots
                 else
                   collected = Array(RunResult).new(stop_on_fail ? 0 : targets.size)
                   targets.each do |entry|
