@@ -234,11 +234,13 @@ module Doma::CLI
     private def ab_cell(s : RepoState, color : Bool) : String
       return "" unless s.exists && s.status.git
       st = s.status
-      parts = [] of String
-      parts << "↓#{st.behind}" if st.behind > 0
-      parts << "↑#{st.ahead}" if st.ahead > 0
-      return "" if parts.empty?
-      out = parts.join(' ')
+      out = if st.behind > 0
+              st.ahead > 0 ? "↓#{st.behind} ↑#{st.ahead}" : "↓#{st.behind}"
+            elsif st.ahead > 0
+              "↑#{st.ahead}"
+            else
+              return ""
+            end
       color ? out.colorize(:yellow).to_s : out
     end
 
