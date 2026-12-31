@@ -67,6 +67,7 @@ module Doma
         # A miss may leave a partial match, discarded with the row.
         def append_score(target : String, positions : Array(Int32)) : Int32?
           return 0 if @chars.empty?
+          return if @chars.size > target.bytesize
           start = positions.size
           matched = 0
           wanted = @chars.first
