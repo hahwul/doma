@@ -178,12 +178,39 @@ module Doma
       yaml.start_sequence
     end
 
-    # Limit the YAML node tree to one entry, keeping the standard field
-    # and quoting rules.
+    # Match String#to_yaml's quoting of numbers, nulls and booleans.
+    private def emit_string(yaml : YAML::Builder, value : String)
+      if YAML::Schema::Core.reserved_string?(value)
+        yaml.scalar value, style: YAML::ScalarStyle::DOUBLE_QUOTED
+      else
+        yaml.scalar value
+      end
+    end
+
     private def emit_entry(yaml : YAML::Builder, entry : Snapshot::Entry)
-      nodes = YAML::Nodes::Builder.new
-      entry.to_yaml(nodes)
-      nodes.document.nodes.first.to_yaml(yaml)
+      yaml.mapping do
+        yaml.scalar "path"
+        emit_string(yaml, entry.path)
+        if base = entry.basename
+          yaml.scalar "basename"
+          emit_string(yaml, base)
+        end
+        yaml.scalar "tags"
+        yaml.sequence { entry.tags.each { |tag| emit_string(yaml, tag) } }
+        if deadlines = entry.expirations
+          yaml.scalar "expirations"
+          yaml.mapping do
+            deadlines.each do |tag, expiry|
+              emit_string(yaml, tag)
+              yaml.scalar expiry
+            end
+          end
+        end
+        if remote = entry.remote
+          yaml.scalar "remote"
+          emit_string(yaml, remote)
+        end
+      end
     end
   end
 end
