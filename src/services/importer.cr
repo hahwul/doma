@@ -172,8 +172,10 @@ module Doma
     # comma-separated case and its warning order for older snapshots.
     private def each_tag(raw : String, path : String, messages : Array(String), &)
       if raw.includes?(',')
-        parts = raw.split(',').map! { |part| legacy_tag(part, path, messages) }
-        Doma::Validator.tags!(parts).each { |tag| yield tag }
+        raw.split(',') do |part|
+          tag = legacy_tag(part, path, messages)
+          yield Doma::Validator.tag!(tag) unless tag.empty?
+        end
       else
         tag = legacy_tag(raw, path, messages)
         yield Doma::Validator.tag!(tag) unless tag.empty?
