@@ -134,7 +134,7 @@ module Doma
           entry.tags.each do |raw|
             ttl = entry.expirations.try(&.[raw]?)
             each_tag(raw, entry.path, skipped_messages) do |tag|
-              ttls[tag] = ttls.fetch(tag) { ttl }.try { |existing| longer_ttl(existing, ttl) }
+              ttls[tag] = longer_ttl(ttls.fetch(tag, ttl), ttl)
             end
           end
           # Register the path once, even for an untagged directory. A
@@ -172,10 +172,9 @@ module Doma
     # comma-separated case and its warning order for older snapshots.
     private def each_tag(raw : String, path : String, messages : Array(String), &)
       if raw.includes?(',')
-        raw.split(',') do |part|
-          tag = legacy_tag(part, path, messages)
-          yield Doma::Validator.tag!(tag) unless tag.empty?
-        end
+        # Collect every rename warning before validation can skip the row.
+        parts = raw.split(',').map! { |part| legacy_tag(part, path, messages) }
+        parts.each { |tag| yield Doma::Validator.tag!(tag) unless tag.empty? }
       else
         tag = legacy_tag(raw, path, messages)
         yield Doma::Validator.tag!(tag) unless tag.empty?
