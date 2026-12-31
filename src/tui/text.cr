@@ -10,6 +10,7 @@ module Doma
       # Terminal columns `text` occupies (CJK/Hangul take two, combining
       # marks none) — `String#size` counts codepoints, which wraps rows.
       def display_width(text : String) : Int32
+        return text.bytesize if text.each_byte.all? { |byte| 32 <= byte <= 126 }
         text.each_char.sum { |c| char_width(c) }
       end
 
