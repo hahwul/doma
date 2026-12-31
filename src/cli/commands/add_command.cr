@@ -211,17 +211,20 @@ module Doma::CLI
           prev = db.find_entry(item.path, connection: cnn)
           item.unchanged = unchanged?(prev, item.user_tags, item.derived, expires_at)
           now = Time.utc.to_unix
-          id = if prev && prev.basename == File.basename(item.path)
-                 prev.id
-               else
-                 db.upsert_directory_tx(cnn, item.path, now)
-               end
+          if prev
+            id = prev.id
+            item.short_id = prev.short_id
+            basename = File.basename(item.path)
+            cnn.exec("UPDATE directories SET basename = ? WHERE id = ?", basename, id) if prev.basename != basename
+          else
+            id, short_id = db.insert_directory_tx(cnn, item.path, now)
+            item.short_id = short_id
+          end
           unless item.unchanged?
             db.attach_tags_tx(cnn, id, item.tags, now) do |tag|
               expires_at unless item.derived.includes?(tag)
             end
           end
-          item.short_id = prev.try(&.short_id) || cnn.query_one("SELECT short_id FROM directories WHERE id = ?", id, as: String)
         end
         true
       end || raise Doma::Error.new("could not commit registrations")

@@ -47,6 +47,12 @@ class Doma::Database
       return {id, true}
     end
 
+    {insert_directory_tx(cnn, abs, now).first, false}
+  end
+
+  # Caller already checked for an existing path under the writer lock.
+  def insert_directory_tx(cnn : DB::Connection, abs : String, now : Int64) : {Int64, String}
+    basename = File.basename(abs)
     short_id = Migrations.generate_short_id(cnn)
     result = cnn.exec(
       "INSERT INTO directories (path, basename, short_id, created_at) VALUES (?, ?, ?, ?)",
@@ -54,7 +60,7 @@ class Doma::Database
     )
     # An ignored insert leaves last_insert_id pointing at an unrelated row.
     raise ConflictError.new("could not register #{abs}") unless result.rows_affected == 1
-    {result.last_insert_id, false}
+    {result.last_insert_id, short_id}
   end
 
   # Keep every batch in the caller's transaction. Re-tagging refreshes
