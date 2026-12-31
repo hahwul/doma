@@ -53,7 +53,7 @@ module Doma
   class RunCapture < IO
     private BLOCK_SIZE = 64 * 1024
 
-    @pending = IO::Memory.new
+    @pending : IO::Memory?
     @chunks = [] of RunSpool::Chunk
     @failure : IO::Error?
 
@@ -66,11 +66,13 @@ module Doma
 
     def write(slice : Bytes) : Nil
       return if @failure
+      return if slice.empty?
+      pending = @pending ||= IO::Memory.new
       until slice.empty?
-        count = Math.min(slice.size, BLOCK_SIZE - @pending.size)
-        @pending.write(slice[0, count])
+        count = Math.min(slice.size, BLOCK_SIZE - pending.size)
+        pending.write(slice[0, count])
         slice = slice[count..]
-        store_block if @pending.size == BLOCK_SIZE
+        store_block(pending) if pending.size == BLOCK_SIZE
       end
     rescue ex : IO::Error
       # Keep draining both pipes until Process.run reaps the child, even
@@ -78,8 +80,8 @@ module Doma
       @failure = ex
     end
 
-    private def store_block
-      data = @pending.to_slice
+    private def store_block(pending)
+      data = pending.to_slice
       # Keep the last possible UTF-8 lead byte and its continuation
       # bytes together so per-block scrub never splits a valid character.
       split = data.size - 1
@@ -88,16 +90,18 @@ module Doma
       end
       @chunks << @spool.store(data[0, split])
       tail = data[split..].dup
-      @pending.clear
-      @pending.write(tail)
+      pending.clear
+      pending.write(tail)
     end
 
     def finish
       if failure = @failure
         raise failure
       end
-      @chunks << @spool.store(@pending.to_slice) unless @pending.empty?
-      @pending = IO::Memory.new
+      if pending = @pending
+        @chunks << @spool.store(pending.to_slice) unless pending.empty?
+        @pending = nil
+      end
       self
     end
 
