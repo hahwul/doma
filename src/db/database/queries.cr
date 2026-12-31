@@ -38,6 +38,16 @@ class Doma::Database
     end
   end
 
+  # Search and noninteractive selection never display IDs or dates.
+  def each_search_row(selector, sort, include_expired, any_tags, &)
+    tag_select = include_expired ? TAGS_GROUP_CONCAT_ALL : TAGS_GROUP_CONCAT_ACTIVE
+    scope, args = directory_scope(selector, include_expired, nil, any_tags)
+    @db.query_each("SELECT d.path, d.basename, #{tag_select} FROM directories d #{scope} #{order_clause(sort)}", args: args) do |row|
+      path, base, joined = row.read(String, String, String?)
+      yield build_entry({0_i64, "", path, base, 0_i64, 0_i64, joined})
+    end
+  end
+
   # A broad OR group can cost more to materialize than a full listing.
   # Probe only the tag index, stopping at a fixed number of bindings.
   # The estimate only selects a plan. Even a zero estimate must run the

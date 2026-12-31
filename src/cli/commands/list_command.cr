@@ -212,7 +212,7 @@ module Doma::CLI
         end
 
         if paths_only && stream && !dynamic && query
-          db.each_directory(tag_in, any_tags: any_tags, sort: by, include_expired: include_expired) do |entry|
+          db.each_search_row(tag_in, by, include_expired, any_tags) do |entry|
             next unless filter.matches?(entry)
             STDOUT << entry.path << sep
             written = true
