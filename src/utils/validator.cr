@@ -91,7 +91,7 @@ module Doma
       return if cleaned.empty?
       cleaned = cleaned[0, MAX_TAG_LEN].rstrip("/")
       return if cleaned.empty?
-      cleaned.matches?(TAG_PATTERN) ? cleaned : nil
+      cleaned
     end
 
     # `~`/absolute-aware `File.expand_path` that survives a deleted cwd.
