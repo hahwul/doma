@@ -204,7 +204,7 @@ module Doma
         end
         next if line.starts_with?('#')
 
-        case line[0]?
+        case line.byte_at(0).chr
         when '1', '2'
           modified += 1
           # Porcelain v2 fixes the 2-char XY field at a known offset:
@@ -212,9 +212,9 @@ module Doma
           # directly instead of splitting the whole line into ~9 tokens;
           # this runs once per changed file across the whole sweep.
           # X != '.' → staged, Y != '.' → unstaged (a file can be both).
-          x = line[2]?
-          y = line[3]?
-          if x && y
+          if line.bytesize >= 4
+            x = line.byte_at(2).chr
+            y = line.byte_at(3).chr
             staged += 1 if x != '.'
             unstaged += 1 if y != '.'
           end
