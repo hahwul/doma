@@ -65,6 +65,9 @@ class Doma::Database
         tag = small || tag
       end
     end
+    if tag && !paths && !TagGlob.pattern?(tag)
+      return literal_scope([tag], [] of String, include_expired, Set(String).new)
+    end
     return {"WHERE 0", [] of String} if paths && paths.empty?
     args = tag ? [tag] : [] of String
     scope = ""
