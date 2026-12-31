@@ -125,6 +125,7 @@ module Doma
       return unless cfg
       in_origin = false
       File.each_line(cfg) do |line|
+        next unless in_origin || line.includes?('[')
         stripped = line.strip
         if stripped.starts_with?('[')
           in_origin = stripped.matches?(/\A\[(?i:remote)[ \t]+"origin"\][ \t]*(?:[#;].*)?\z/)
