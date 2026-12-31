@@ -62,7 +62,7 @@ module Doma
       items
     end
 
-    private def each_index(size : Int32, jobs : Int32, &block : Int32 ->) : Nil
+    def each_index(size : Int32, jobs : Int32, &block : Int32 ->) : Nil
       return if size.zero?
       cap = jobs.clamp(1, size)
       if cap == 1

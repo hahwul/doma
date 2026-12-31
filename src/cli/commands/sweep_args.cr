@@ -162,10 +162,12 @@ module Doma::CLI
           hint: "#{branch ? "--branch" : selectors.first} shells out to git; install it or put it on your PATH")
       end
       dirty = selectors.includes?("@dirty")
-      hits = Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |entry|
+      hits = Array(Bool).new(entries.size, false)
+      Doma::Parallel.each_index(entries.size, jobs || Doma::Parallel.default_jobs) do |i|
+        entry = entries[i]
         status = Doma::GitStatus.probe_selector(entry.path, dirty: dirty) if branch
-        next false if status && status.branch != branch
-        selectors.all? do |name|
+        next if status && status.branch != branch
+        hits[i] = selectors.all? do |name|
           member = if predicate = STATUS_SETS[name]?
                      status ||= Doma::GitStatus.probe_selector(entry.path, dirty: dirty)
                      predicate.call(status)
@@ -175,7 +177,7 @@ module Doma::CLI
           member ? !excludes.includes?(name) : !includes.includes?(name)
         end
       end
-      # Parallel.map preserves input order. Keep only boolean decisions
+      # Preserve input order. Keep only boolean decisions
       # while workers run, then compact the caller-owned entries in place.
       index = -1
       entries.select! { hits[index += 1] }
