@@ -151,8 +151,9 @@ module Doma::CLI
     # Results come back in input order, so the rendered table stays
     # path-sorted regardless of which probe finishes first.
     private def probe_all(entries : Array(Doma::Entry), jobs : Int32?) : Array(RepoState)
-      Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |entry|
-        inspect_one(entry)
+      states = entries.map { |entry| RepoState.new(entry, true, Doma::GitStatus::NON_GIT) }
+      Doma::Parallel.map!(states, jobs || Doma::Parallel.default_jobs) do |state|
+        inspect_one(state.entry)
       rescue ex : Doma::Error
         # git couldn't be spawned at all: a "not a git repo" row would be
         # a wrong answer, so let the clear error end the sweep.
@@ -162,7 +163,7 @@ module Doma::CLI
         # Don't re-stat here: an unstat-able path (EACCES on a parent) is
         # what usually lands us here, and it would raise again. It's not
         # known to be gone, so don't steer toward `prune --gone`.
-        RepoState.new(entry, true, Doma::GitStatus::NON_GIT)
+        state
       end
     end
 
