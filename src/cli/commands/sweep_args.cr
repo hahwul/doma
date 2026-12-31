@@ -63,7 +63,7 @@ module Doma::CLI
           hint: "AND more tags with -t (`#{command} #{positional.first} -t #{positional[1]}`), or use a glob like 'work*'"
         )
       end
-      (positional + flag_tags).uniq
+      (positional + flag_tags).uniq!
     end
 
     # Dynamic sets: computed per call rather than stored as tags. Real tags
@@ -150,7 +150,7 @@ module Doma::CLI
     def self.apply_git_sets(entries : Array(Doma::Entry), includes : Array(String), excludes : Array(String),
                             jobs : Int32? = nil, *, branch : String? = nil) : Array(Doma::Entry)
       return entries if !branch && includes.empty? && excludes.empty?
-      selectors = (includes + excludes).uniq.reject("@failed")
+      selectors = (includes + excludes).uniq!.reject! { |name| name == "@failed" }
       return entries if selectors.empty? && !branch
       unless Doma::GitStatus.available?
         raise Doma::Error.new("git executable not found on PATH",
