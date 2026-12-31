@@ -337,7 +337,6 @@ class Doma::Database
           "#{MERGE_KEEP_LONGER_TTL}",
           existing, old_id
         )
-        cnn.exec("DELETE FROM directory_tags WHERE tag_id = ?", old_id)
         cnn.exec("DELETE FROM tags WHERE id = ?", old_id)
         result = :merged
       else
