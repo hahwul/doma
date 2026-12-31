@@ -100,7 +100,7 @@ module Doma::CLI
       def initialize(includes : Array(String), excludes : Array(String))
         @required = includes.includes?("@failed")
         @excluded = excludes.includes?("@failed")
-        @paths = Doma::LastRun.failed.to_set if @required || @excluded
+        @paths = Doma::LastRun.failed_set if @required || @excluded
       end
 
       # Reserve one bind for a possible tag predicate. A larger set

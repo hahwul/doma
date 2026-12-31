@@ -11,3 +11,14 @@ describe Doma::LastRun do
     end
   end
 end
+
+describe Doma::LastRun do
+  it "deduplicates retries and discards partial invalid input" do
+    with_temp_db do |_db|
+      Doma::LastRun.save(["/a", "/a", "/b"])
+      Doma::LastRun.failed_set.should eq(Set{"/a", "/b"})
+      File.write(Doma::LastRun.path, %(["/a",1]))
+      Doma::LastRun.failed_set.should be_empty
+    end
+  end
+end
