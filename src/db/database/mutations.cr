@@ -334,7 +334,7 @@ class Doma::Database
       # writer lock. Resolve it only after the transaction starts.
       old_id = cnn.query_one?("SELECT id FROM tags WHERE name = ?", old_name, as: Int64)
       unless old_id
-        known = cnn.query_all("SELECT name FROM tags ORDER BY name", as: String)
+        known = Candidates.new(cnn, "SELECT name FROM tags")
         raise NotFoundError.new(
           "tag not found: #{old_name}",
           hint: Suggester.hint_for(old_name, known)
