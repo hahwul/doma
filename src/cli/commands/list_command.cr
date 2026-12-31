@@ -325,10 +325,9 @@ module Doma::CLI
       end
 
       def each(&)
-        @buckets.keys.sort!.each do |tag|
-          yield tag, @buckets[tag] unless tag.empty?
-        end
-        @buckets[""]?.try { |rows| yield "", rows }
+        untagged = @buckets.delete("")
+        @buckets.keys.sort!.each { |tag| yield tag, @buckets[tag] }
+        yield "", untagged if untagged
       end
     end
 
