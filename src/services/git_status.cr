@@ -80,7 +80,7 @@ module Doma
       read_status(path, args)
     end
 
-    private DIRTY_ARGS  = %w[status --porcelain=v2 --branch --untracked-files=all]
+    private DIRTY_ARGS  = %w[status --porcelain=v2 --branch --untracked-files=normal]
     private BRANCH_ARGS = %w[status --porcelain=v2 --branch --untracked-files=no --ignore-submodules=all]
 
     private LOCAL_DIRTY_ARGS  = DIRTY_ARGS + ["--no-ahead-behind"]
