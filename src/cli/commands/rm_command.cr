@@ -59,7 +59,7 @@ module Doma::CLI
           tag
         end
 
-        batch = trash_batch(db, positional) if cleaned_tags.empty? && !hard
+        batch = remove_batch(db, positional, hard) if cleaned_tags.empty?
         positional.each do |raw|
           # Accept the same `list`-printed short_id that `cd` does. Only
           # falls back when the token isn't shaped like a path (no `/`,
@@ -137,12 +137,13 @@ module Doma::CLI
     # Amortize the journal and fsyncs over an explicit list of stored
     # paths. Fall back before writing for aliases, duplicate paths, misses
     # and short IDs whose resolution can depend on an earlier deletion.
-    private def trash_batch(db : Database, paths : Array(String))
+    private def remove_batch(db : Database, paths : Array(String), hard : Bool)
       return if paths.size < 2 || paths.uniq.size != paths.size
       return unless paths.all?(&.starts_with?('/'))
       candidates = db.removal_targets(paths)
       return unless candidates
-      Trash.remove!(db, candidates).to_h { |entry| {entry.path, entry} }
+      removed = hard ? db.remove_permanently!(candidates, missing_only: false) : Trash.remove!(db, candidates)
+      removed.to_h { |entry| {entry.path, entry} }
     end
 
     private def resolve_target(db : Doma::Database, raw : String) : String
