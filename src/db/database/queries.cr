@@ -294,14 +294,6 @@ class Doma::Database
     names
   end
 
-  # Keep tags as the outer loop so SQLite can count matching bindings
-  # in index order without sorting the entire association table. Only
-  # tags with a live binding contribute to summaries and stats.
-  private LIVE_BINDINGS = <<-SQL
-    FROM tags t CROSS JOIN directory_tags dt
-    WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
-    SQL
-
   # The expiry range probe runs once per statement. If no association
   # has lapsed, count from the tag index without visiting the table.
   private HAS_EXPIRED = "EXISTS (SELECT 1 FROM directory_tags WHERE expires_at <= #{NOW_EPOCH})"
@@ -313,28 +305,25 @@ class Doma::Database
     END
     SQL
 
-  # Group by the unique name in output order. Only singletons need a
-  # directory lookup, and only when hiding basename aliases. In that
-  # branch dt.directory_id is unambiguous (one active association).
+  # In the singleton case the one active binding identifies the
+  # basename. Keep its lookup in the same snapshot as the count.
   def each_tag_summary(*, check_name : Bool = false, &)
-    unless check_name
-      @db.query_each(<<-SQL) do |row|
-        SELECT t.name, #{LIVE_COUNT}
-        FROM tags t ORDER BY t.name
+    if check_name
+      sql = <<-SQL
+        SELECT name, cnt, CASE WHEN cnt = 1 THEN (
+          SELECT d.basename FROM directory_tags dt
+          JOIN directories d ON d.id = dt.directory_id
+          WHERE dt.tag_id = counted.id AND #{NOT_EXPIRED_DT}
+        ) END
+        FROM (SELECT t.id, t.name, #{LIVE_COUNT} AS cnt FROM tags t ORDER BY t.name LIMIT -1) counted
+        ORDER BY name
         SQL
-        name, count = row.read(String, Int64)
-        yield TagSummary.new(name, count), false unless count.zero?
-      end
-      return
+    else
+      sql = "SELECT t.name, #{LIVE_COUNT}, NULL FROM tags t ORDER BY t.name"
     end
-    @db.query_each(<<-SQL) do |row|
-      SELECT t.name, COUNT(*) AS cnt, CASE WHEN COUNT(*) = 1 THEN
-          (SELECT basename FROM directories WHERE id = dt.directory_id) END
-      #{LIVE_BINDINGS}
-      GROUP BY t.name
-      ORDER BY t.name
-      SQL
+    @db.query_each(sql) do |row|
       name, count, base = row.read(String, Int64, String?)
+      next if count.zero?
       yield TagSummary.new(name, count), !base.nil? && Validator.sanitize_tag(base) == name
     end
   end
