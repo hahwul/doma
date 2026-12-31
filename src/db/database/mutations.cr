@@ -154,7 +154,7 @@ class Doma::Database
     expanded = Validator.expand_home(path)
     expanded = expanded.rchop('/') unless expanded == "/"
     return expanded if @db.query_one?("SELECT 1 FROM directories WHERE path = ?", expanded, as: Int64)
-    Validator.canonicalize(path)
+    Validator.canonicalize_expanded(expanded)
   end
 
   def remove_tags(path : String, tags : Array(String)) : RemoveTagsResult

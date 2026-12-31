@@ -188,7 +188,10 @@ module Doma
     # unset `$dir` in `doma rm "$dir"` can't act on the current directory.
     def canonicalize(raw : String) : String
       raise ValidationError.new("path is empty") if raw.empty?
-      expanded = expand_home(raw)
+      canonicalize_expanded(expand_home(raw))
+    end
+
+    def canonicalize_expanded(expanded : String) : String
       resolved = if File.exists?(expanded)
                    begin
                      File.realpath(expanded)
