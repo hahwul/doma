@@ -72,6 +72,9 @@ class Doma::Database
       end
       if selector.is_a?(Array) && selector.size > 1
         small = selector.each.first(4).find { |name| !TagGlob.pattern?(name) && sparse_tags?([name]) }
+        if !small && selector.size == 2 && selector.none? { |name| TagGlob.pattern?(name) }
+          return literal_scope(selector, [] of String, include_expired, Set(String).new, probe: false)
+        end
         tag = small || tag
       end
     end
@@ -199,11 +202,11 @@ class Doma::Database
     end
   end
 
-  private def literal_scope(includes, excludes, include_expired, any_tags)
+  private def literal_scope(includes, excludes, include_expired, any_tags, *, probe = true)
     tags = includes.size > 1 ? includes.uniq : includes
     # SQLite commonly drives the join from the first binding. Prefer
     # the smaller set when just one of the two tags is widespread.
-    if tags.size == 2 && !sparse_tags?([tags.first]) && sparse_tags?([tags.last])
+    if probe && tags.size == 2 && !sparse_tags?([tags.first]) && sparse_tags?([tags.last])
       tags.reverse!
     end
     expiry = include_expired ? "" : " AND #{NOT_EXPIRED_DT}"
