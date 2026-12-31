@@ -165,6 +165,15 @@ class Doma::Database
     end
   end
 
+  record PinTarget, id : Int64, path : String
+
+  def pin_targets(includes, excludes) : Array(PinTarget)
+    scope, args = literal_scope(includes, excludes, false, Set(String).new)
+    @db.query_all("SELECT d.id, d.path FROM directories d #{scope} ORDER BY d.path", args: args) do |row|
+      PinTarget.new(row.read(Int64), row.read(String))
+    end
+  end
+
   private def literal_scope(includes, excludes, include_expired, any_tags)
     tags = includes.size > 1 ? includes.uniq : includes
     # SQLite commonly drives the join from the first binding. Prefer

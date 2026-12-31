@@ -115,7 +115,7 @@ class Doma::Database
   # Selectors can involve slow Git probes, so we select before taking the
   # writer lock. Check both ID and path while inserting to catch moves and
   # re-registrations. A single stale entry rolls back the entire pin.
-  def pin(name : String, entries : Array(Entry), ttl : Int64) : Int64
+  def pin(name : String, entries : Array(Entry) | Array(PinTarget), ttl : Int64) : Int64
     name = Validator.tag!(name)
     raise ValidationError.new("cannot pin an empty selection") if entries.empty?
     raise ValidationError.new("duration must be positive") if ttl <= 0

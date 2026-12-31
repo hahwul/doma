@@ -48,7 +48,11 @@ module Doma::CLI
         if db.tag_exists?(name)
           raise Doma::ConflictError.new("tag already exists: #{name}")
         end
-        entries = SweepArgs.select(db, includes, excludes, Doma::Database::SortBy::Path)
+        entries = if SweepArgs.project_paths?(includes, excludes) && !Doma::TagGlob.pattern?(includes.first)
+                    db.pin_targets(includes, excludes)
+                  else
+                    SweepArgs.select(db, includes, excludes, Doma::Database::SortBy::Path)
+                  end
         if entries.empty?
           raise Doma::NotFoundError.new("no directories tagged #{SweepArgs.phrase(includes, excludes)}",
             hint: SweepArgs.miss_hint(includes, db))
