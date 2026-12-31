@@ -24,7 +24,7 @@ module Doma::CLI
       property? unchanged = false
 
       def initialize(@path, @user_tags, @derived)
-        @tags = @user_tags + @derived
+        @tags = @derived.empty? ? @user_tags : @user_tags + @derived
       end
     end
 
