@@ -8,6 +8,7 @@ module Doma
     alias Chunk = String | Tuple(Int64, Int32)
 
     @file : File?
+    @written = 0_i64
     @lock = Mutex.new
 
     def initialize(@remaining = 1024 * 1024)
@@ -20,8 +21,9 @@ module Doma
           return String.new(data)
         end
         file = @file ||= open_spill
-        offset = file.pos
+        offset = @written
         file.write(data)
+        @written += data.size
         {offset, data.size}
       end
     end
