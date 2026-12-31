@@ -72,9 +72,9 @@ module Doma::CLI
                         batch[abs]?
                       elsif candidate = db.removal_target(abs)
                         if hard
-                          db.remove_permanently!([candidate], missing_only: false).first?
+                          db.remove_permanently!([candidate], missing_only: false).first?.try(&.short_id)
                         else
-                          Doma::Trash.remove!(db, [candidate], prune: prune_trash).first?
+                          Doma::Trash.remove!(db, [candidate], prune: prune_trash).first?.try(&.short_id)
                         end
                       end
             if removed
@@ -82,7 +82,7 @@ module Doma::CLI
                 Doma::Logger.success "removed #{abs} (permanent)"
               else
                 prune_trash = false
-                Doma::Logger.success "trashed #{abs} (recover with `doma trash restore #{removed.short_id[0..6]}`)"
+                Doma::Logger.success "trashed #{abs} (recover with `doma trash restore #{removed[0..6]}`)"
               end
             else
               # Same shape as `info <path>` for an unregistered path:
@@ -143,7 +143,7 @@ module Doma::CLI
       candidates = db.removal_targets(paths)
       return unless candidates
       removed = hard ? db.remove_permanently!(candidates, missing_only: false) : Trash.remove!(db, candidates)
-      removed.to_h { |entry| {entry.path, entry} }
+      removed.to_h { |entry| {entry.path, entry.short_id} }
     end
 
     private def resolve_target(db : Doma::Database, raw : String) : String
