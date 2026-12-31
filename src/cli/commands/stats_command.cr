@@ -76,6 +76,8 @@ module Doma::CLI
       n
     end
 
+    private BARS = Array.new(25) { |size| "█" * size }
+
     private def render_text(stats : Doma::Database::Stats, group_prefix : Bool)
       top_tags = stats.top_tags
       color = Doma::Logger.color_enabled?
@@ -93,7 +95,7 @@ module Doma::CLI
         max = top_tags.first.count
         top_tags.each do |tag|
           bar_width = max == 0 ? 0 : ((tag.count.to_f / max) * 24).to_i
-          bar = "█" * bar_width
+          bar = BARS[bar_width]
           # Pad the plain text, then color: `ljust` on a colorized string
           # counts the invisible ANSI bytes and shifts long tags' columns.
           padded = "##{tag.name}".ljust(24)
