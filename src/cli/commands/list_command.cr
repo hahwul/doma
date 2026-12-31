@@ -225,10 +225,11 @@ module Doma::CLI
         if json_mode && stream
           JSON.build(STDOUT) do |json|
             json.array do
+              accept_all = !dynamic && !query && tag_in.empty? && tag_ex.empty? && any_tags.empty?
               cutoff = include_expired ? nil : now
               db.each_listing(tag_in, by, any_tags: any_tags, paths: failed.scope, active_at: cutoff) do |entry|
-                next unless failed.matches?(entry.path)
-                write_row(json, entry, check_existence) if filter.matches?(entry)
+                next unless accept_all || (failed.matches?(entry.path) && filter.matches?(entry))
+                write_row(json, entry, check_existence)
               end
             end
           end
