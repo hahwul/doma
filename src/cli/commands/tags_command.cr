@@ -181,8 +181,8 @@ module Doma::CLI
         # Show only the final segment in the tree; the parent path is
         # already implied by the indentation.
         tail = leaf.name
-        tail_str = color ? tail.colorize(:yellow).to_s : tail
-        puts "#{indent}#{connector} #{tail_str}\t#{leaf.count}"
+        STDOUT << indent << connector << ' '
+        STDOUT << (color ? tail.colorize(:yellow) : tail) << '\t' << leaf.count << '\n'
       end
     end
   end
