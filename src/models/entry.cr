@@ -31,8 +31,9 @@ module Doma
     # mappings for everything outside lower-case ASCII.
     def self.search_text(text : String) : String
       text.each_byte do |byte|
-        if byte >= 128 || 'A'.ord <= byte <= 'Z'.ord
-          return text.unicode_normalize(:nfc).downcase
+        return text.unicode_normalize(:nfc).downcase if byte >= 128
+        if 'A'.ord <= byte <= 'Z'.ord
+          return text.ascii_only? ? text.downcase : text.unicode_normalize(:nfc).downcase
         end
       end
       text
