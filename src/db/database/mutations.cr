@@ -47,12 +47,11 @@ class Doma::Database
       return {id, true}
     end
 
-    {insert_directory_tx(cnn, abs, now).first, false}
+    {insert_directory_tx(cnn, abs, now, basename).first, false}
   end
 
   # Caller already checked for an existing path under the writer lock.
-  def insert_directory_tx(cnn : DB::Connection, abs : String, now : Int64) : {Int64, String}
-    basename = File.basename(abs)
+  def insert_directory_tx(cnn : DB::Connection, abs : String, now : Int64, basename : String = File.basename(abs)) : {Int64, String}
     short_id = Migrations.generate_short_id(cnn)
     result = cnn.exec(
       "INSERT INTO directories (path, basename, short_id, created_at) VALUES (?, ?, ?, ?)",
