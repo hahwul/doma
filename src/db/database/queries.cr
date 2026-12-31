@@ -398,7 +398,7 @@ class Doma::Database
           JOIN directories d ON d.id = dt.directory_id
           WHERE dt.tag_id = counted.id AND #{NOT_EXPIRED_DT}
         ) END
-        FROM (SELECT t.id, t.name, #{LIVE_COUNT} AS cnt FROM tags t ORDER BY t.name LIMIT -1) counted
+        FROM (SELECT t.id, t.name, #{LIVE_COUNT} AS cnt FROM tags t LIMIT -1) counted
         ORDER BY name
         SQL
     else
