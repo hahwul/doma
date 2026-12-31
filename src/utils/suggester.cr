@@ -52,6 +52,10 @@ module Doma
       return if input.empty?
       return if TagGlob.pattern?(input)
 
+      child_hint(input, candidates) || hint_for(input, candidates)
+    end
+
+    def child_hint(input : String, candidates : Enumerable(String)) : String?
       unless input.includes?('/')
         prefix = "#{input}/"
         # Keep at most two examples and one overflow marker per kind.
@@ -75,8 +79,6 @@ module Doma
           return "did you mean '#{glob}'? (matches #{sample}#{more})"
         end
       end
-
-      hint_for(input, candidates)
     end
   end
 end

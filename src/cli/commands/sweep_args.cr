@@ -201,11 +201,9 @@ module Doma::CLI
     # that doesn't exist, or a note that `@failed` has nothing in it. A
     # known tag in an empty AND is a legitimate result, not a typo.
     def self.miss_hint(includes : Array(String), db : Doma::Database) : String?
-      catalog = nil
       includes.each do |t|
         next if t.starts_with?('@') || Doma::TagGlob.pattern?(t) || db.tag_exists?(t)
-        catalog ||= db.tag_names
-        if hint = Doma::Suggester.tag_hint_for(t, catalog)
+        if hint = db.tag_hint(t)
           return hint
         end
       end

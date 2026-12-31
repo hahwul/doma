@@ -405,12 +405,23 @@ class Doma::Database
     end
   end
 
-  private record Candidates, source : DB::Database | DB::Connection, sql : String do
+  private record Candidates, source : DB::Database | DB::Connection, sql : String, args : Array(String)? = nil do
     include Enumerable(String)
 
     def each(&)
-      source.query_each(sql) { |row| yield row.read(String) }
+      source.query_each(sql, args: args) { |row| yield row.read(String) }
     end
+  end
+
+  def tag_hint(name : String)
+    unless name.includes?('/')
+      # Slash and zero are adjacent in SQLite's binary collation.
+      children = Candidates.new(@db, "SELECT name FROM tags WHERE name >= ? AND name < ? ORDER BY name", ["#{name}/", "#{name}0"])
+      if hint = Suggester.child_hint(name, children)
+        return hint
+      end
+    end
+    Suggester.hint_for(name, Candidates.new(@db, "SELECT name FROM tags"))
   end
 
   def path_hint(path : String, source = @db)
