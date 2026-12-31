@@ -276,7 +276,7 @@ class Doma::Database
   def bump_used!(path : String)
     abs = row_path(path)
     @db.exec(
-      "UPDATE directories SET last_used_at = ? WHERE path = ?",
+      "UPDATE directories SET last_used_at = ?1 WHERE path = ?2 AND last_used_at != ?1",
       Time.utc.to_unix, abs
     )
   end
