@@ -525,7 +525,7 @@ class Doma::Database
 
   private def build_entry(row : EntryRow) : Entry
     id, short_id, path, basename, created_at, last_used_at, joined = row
-    tags = joined ? joined.split('\u001f', remove_empty: true) : [] of String
+    tags = joined ? joined.split('\u001f', remove_empty: true).sort! : [] of String
     Entry.new(id, short_id, path, basename, tags, created_at, last_used_at)
   end
 end
