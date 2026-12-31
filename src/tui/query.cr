@@ -168,7 +168,7 @@ module Doma
 
       private def score_path(path : String, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)) : Int32?
         # Match the same NFC path the TUI draws, including on macOS.
-        path = path.unicode_normalize(:nfc)
+        path = path.unicode_normalize(:nfc) unless path.ascii_only?
         total = 0
         patterns.each do |pattern|
           score = pattern.append_score(path, positions)
