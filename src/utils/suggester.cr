@@ -50,12 +50,15 @@ module Doma
         right = Math.min(n, i + limit)
         diag = costs[left - 1]
         costs[left - 1] = left == 1 ? i : over
+        minimum = costs[left - 1]
         (left..right).each do |j|
           above = j == i + limit ? over : costs[j]
           replace = diag + (a[j - 1] == b[i - 1] ? 0 : 1)
           costs[j] = Math.min(replace, Math.min(above, costs[j - 1]) + 1)
+          minimum = Math.min(minimum, costs[j])
           diag = above
         end
+        return over if minimum > limit
       end
       costs[n]
     end
