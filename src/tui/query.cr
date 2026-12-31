@@ -181,7 +181,7 @@ module Doma
       end
 
       private def strip_prefix(token : String, prefix : String) : String?
-        token.starts_with?(prefix) ? token[prefix.size..] : nil
+        token.starts_with?(prefix) ? token.byte_slice(prefix.bytesize..) : nil
       end
 
       private def id_satisfy?(entry : Entry, parsed : Parsed) : Bool
