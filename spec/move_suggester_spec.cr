@@ -1,3 +1,4 @@
+require "levenshtein"
 require "./spec_helper"
 
 describe Doma::Suggester do
@@ -146,7 +147,7 @@ end
 describe Doma::Suggester do
   it "agrees with full edit distance over shared prefixes, edges and ties" do
     random = Random.new(42)
-    alphabet = "abc".chars
+    alphabet = "a한é".chars
     500.times do
       names = Array.new(24) { String.build { |io| random.rand(0..13).times { io << alphabet.sample(random) } } }
       input = names.shift

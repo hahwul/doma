@@ -1,4 +1,3 @@
-require "levenshtein"
 require "./tag_glob"
 
 module Doma
@@ -19,6 +18,7 @@ module Doma
 
       # A length gap alone can rule out most candidates. Track the
       # lexicographic tie-breaker without sorting or copying the catalog.
+      input_chars = nil
       costs = Slice(Int32).new(length + 1)
       best = nil
       candidates.each do |candidate|
@@ -26,7 +26,7 @@ module Doma
         distance = if input.ascii_only? && candidate.ascii_only?
                      bounded_distance(input.to_slice, candidate.to_slice, costs, max_distance)
                    else
-                     Levenshtein.distance(input, candidate)
+                     bounded_distance(input_chars ||= input.chars, candidate.chars, costs, max_distance)
                    end
         next if distance > max_distance
         return candidate if distance.zero?
