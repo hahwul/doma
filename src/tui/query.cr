@@ -176,7 +176,7 @@ module Doma
           return unless score
           total += score
         end
-        positions.uniq!.sort! if patterns.size > 1
+        positions.sort!.uniq! if patterns.size > 1
         total
       end
 
