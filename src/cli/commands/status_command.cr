@@ -256,10 +256,18 @@ module Doma::CLI
     end
 
     private def summary_line(states : Array(RepoState), color : Bool) : String
-      dirty = states.count { |s| s.exists && s.status.git && !s.status.clean? }
-      ahead = states.count { |s| s.exists && s.status.git && s.status.ahead > 0 }
-      behind = states.count { |s| s.exists && s.status.git && s.status.behind > 0 }
-      gone = states.count { |s| !s.exists }
+      dirty = ahead = behind = gone = 0
+      states.each do |state|
+        unless state.exists
+          gone += 1
+          next
+        end
+        status = state.status
+        next unless status.git
+        dirty += 1 unless status.clean?
+        ahead += 1 if status.ahead > 0
+        behind += 1 if status.behind > 0
+      end
 
       bits = ["#{states.size} repo#{states.size == 1 ? "" : "s"}"]
       bits << "#{dirty} dirty" if dirty > 0
