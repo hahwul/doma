@@ -151,3 +151,18 @@ describe "Picker filters without fuzzy terms" do
     Doma::TUI::Query::Results.new(rows, "tag:no-match").should be_empty
   end
 end
+
+describe Doma::TUI::Query do
+  it "compacts repeated highlights without sharing buffers between rows" do
+    rows = [entry("/ABC한"), entry("/abx"), entry("/abc한")]
+    hits = Doma::TUI::Query.filter(rows, Doma::TUI::Query.parse("aBc 한 abc path:bc"))
+    hits.map(&.positions).should eq([[1, 2, 3, 4], [1, 2, 3, 4]])
+    hits.first.positions.clear
+    hits.last.positions.should eq([1, 2, 3, 4])
+  end
+
+  it "preserves the complete input for whitespace and empty gates" do
+    rows = [entry("/z"), entry("/a")]
+    Doma::TUI::Query::Results.new(rows, " tag:   id:  ").map(&.entry).should eq(rows)
+  end
+end

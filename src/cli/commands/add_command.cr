@@ -24,7 +24,7 @@ module Doma::CLI
       property? unchanged = false
 
       def initialize(@path, @user_tags, @derived)
-        @tags = @user_tags + @derived
+        @tags = @derived.empty? ? @user_tags : @user_tags + @derived
       end
     end
 
@@ -109,7 +109,7 @@ module Doma::CLI
         end.uniq!
       end
 
-      ttl_label = expires_at.try { |e| "expires #{Doma::TimeFormatter.absolute(e)}" }
+      ttl_label = expires_at.try { |e| "expires #{Doma::TimeFormatter.absolute(e)}" } unless json_mode || Doma::Logger.quiet?
 
       # `auto_git == true` only when the user passed `--git-tag` explicitly;
       # config-driven on stays nil → !!auto_git just collapses to a Bool.
@@ -124,14 +124,18 @@ module Doma::CLI
       with_registry(dry_run) do |db|
         results = [] of JsonRow
         failures = 0
-        positional.each_slice(WRITE_BATCH) do |paths|
+        positional.each_slice(WRITE_BATCH, reuse: true) do |paths|
           # Do filesystem checks, Git probes and trash lookups before
           # taking the SQLite writer lock. Retain input order on errors.
           batch = paths.map do |path|
             short_id_redirect_hint(db, path)
             abs = Doma::Validator.path!(path)
             user_tags = validated ||= Doma::Validator.tags!(raw_tags)
-            derived = derive_tags(abs, use_basename, use_git, git_explicit, use_project) - user_tags
+            derived = if use_basename || use_git || use_project
+                        derive_tags(abs, use_basename, use_git, git_explicit, use_project) - user_tags
+                      else
+                        [] of String
+                      end
             Registration.new(abs, user_tags, derived)
           rescue ex : Doma::ValidationError
             ex
@@ -207,17 +211,20 @@ module Doma::CLI
           prev = db.find_entry(item.path, connection: cnn)
           item.unchanged = unchanged?(prev, item.user_tags, item.derived, expires_at)
           now = Time.utc.to_unix
-          id = if prev && prev.basename == File.basename(item.path)
-                 prev.id
-               else
-                 db.upsert_directory_tx(cnn, item.path, now)
-               end
+          if prev
+            id = prev.id
+            item.short_id = prev.short_id
+            basename = File.basename(item.path)
+            cnn.exec("UPDATE directories SET basename = ? WHERE id = ?", basename, id) if prev.basename != basename
+          else
+            id, short_id = db.insert_directory_tx(cnn, item.path, now)
+            item.short_id = short_id
+          end
           unless item.unchanged?
             db.attach_tags_tx(cnn, id, item.tags, now) do |tag|
               expires_at unless item.derived.includes?(tag)
             end
           end
-          item.short_id = prev.try(&.short_id) || cnn.query_one("SELECT short_id FROM directories WHERE id = ?", id, as: String)
         end
         true
       end || raise Doma::Error.new("could not commit registrations")
@@ -225,7 +232,8 @@ module Doma::CLI
 
     private def unchanged?(prev : Doma::Entry?, user_tags, derived, expires_at) : Bool
       return false unless prev
-      prev_tags = prev.tags.to_set
+      return false if user_tags.size + derived.size > prev.tags.size
+      prev_tags = prev.tags.size <= 8 ? prev.tags : prev.tags.to_set
       prev_exp = prev.expirations
       user_tags.all? { |t| prev_tags.includes?(t) && prev_exp.try(&.[t]?) == expires_at } &&
         derived.all? { |t| prev_tags.includes?(t) && !prev_exp.try(&.has_key?(t)) }
@@ -235,13 +243,15 @@ module Doma::CLI
     # e.g. "tags: review (expires …), proj, crystal".
     private def summarize(user_tags : Array(String), derived : Array(String), ttl_label : String?) : String
       return "(no tags)" if user_tags.empty? && derived.empty?
-      parts = [] of String
-      unless user_tags.empty?
-        parts << user_tags.join(", ")
-        parts[-1] += " (#{ttl_label})" if ttl_label
+      String.build do |io|
+        io << "tags: "
+        unless user_tags.empty?
+          user_tags.join(io, ", ")
+          io << " (" << ttl_label << ')' if ttl_label
+          io << ", " unless derived.empty?
+        end
+        derived.join(io, ", ")
       end
-      parts.concat(derived)
-      "tags: #{parts.join(", ")}"
     end
 
     private def report_error(path, ex, batch_size, results)

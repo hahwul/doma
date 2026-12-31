@@ -36,7 +36,8 @@ module Doma
 
     def from_file(db : Doma::Database, path : String, *, mode : Mode = Mode::Merge, dry_run : Bool = false) : Result
       # Not `File.file?`: a pipe (`<(…)`, `/dev/stdin`) is readable too.
-      if !File.exists?(path) || Dir.exists?(path)
+      info = File.info?(path)
+      if !info || info.directory?
         raise ImportError.new("import file not found: #{path}")
       end
       content = begin
@@ -129,11 +130,11 @@ module Doma
           abs = Doma::Validator.canonicalize(entry.path)
 
           # Validate the entire snapshot entry before writing any part of it.
-          ttls = {} of String => Int64?
+          ttls = Hash(String, Int64?).new(initial_capacity: entry.tags.size)
           entry.tags.each do |raw|
             ttl = entry.expirations.try(&.[raw]?)
             each_tag(raw, entry.path, skipped_messages) do |tag|
-              ttls[tag] = ttls.has_key?(tag) ? longer_ttl(ttls[tag], ttl) : ttl
+              ttls[tag] = longer_ttl(ttls.fetch(tag, ttl), ttl)
             end
           end
           # Register the path once, even for an untagged directory. A
@@ -171,8 +172,9 @@ module Doma
     # comma-separated case and its warning order for older snapshots.
     private def each_tag(raw : String, path : String, messages : Array(String), &)
       if raw.includes?(',')
+        # Collect every rename warning before validation can skip the row.
         parts = raw.split(',').map! { |part| legacy_tag(part, path, messages) }
-        Doma::Validator.tags!(parts).each { |tag| yield tag }
+        parts.each { |tag| yield Doma::Validator.tag!(tag) unless tag.empty? }
       else
         tag = legacy_tag(raw, path, messages)
         yield Doma::Validator.tag!(tag) unless tag.empty?

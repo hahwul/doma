@@ -8,6 +8,7 @@ module Doma
     alias Chunk = String | Tuple(Int64, Int32)
 
     @file : File?
+    @written = 0_i64
     @lock = Mutex.new
 
     def initialize(@remaining = 1024 * 1024)
@@ -20,8 +21,9 @@ module Doma
           return String.new(data)
         end
         file = @file ||= open_spill
-        offset = file.pos
+        offset = @written
         file.write(data)
+        @written += data.size
         {offset, data.size}
       end
     end
@@ -53,7 +55,7 @@ module Doma
   class RunCapture < IO
     private BLOCK_SIZE = 64 * 1024
 
-    @pending = IO::Memory.new
+    @pending : IO::Memory?
     @chunks = [] of RunSpool::Chunk
     @failure : IO::Error?
 
@@ -66,11 +68,13 @@ module Doma
 
     def write(slice : Bytes) : Nil
       return if @failure
+      return if slice.empty?
+      pending = @pending ||= IO::Memory.new
       until slice.empty?
-        count = Math.min(slice.size, BLOCK_SIZE - @pending.size)
-        @pending.write(slice[0, count])
+        count = Math.min(slice.size, BLOCK_SIZE - pending.size)
+        pending.write(slice[0, count])
         slice = slice[count..]
-        store_block if @pending.size == BLOCK_SIZE
+        store_block(pending) if pending.size == BLOCK_SIZE
       end
     rescue ex : IO::Error
       # Keep draining both pipes until Process.run reaps the child, even
@@ -78,32 +82,42 @@ module Doma
       @failure = ex
     end
 
-    private def store_block
-      data = @pending.to_slice
+    private def store_block(pending)
+      data = pending.to_slice
       # Keep the last possible UTF-8 lead byte and its continuation
       # bytes together so per-block scrub never splits a valid character.
+      if data.last < 0x80
+        @chunks << @spool.store(data)
+        pending.clear
+        return
+      end
       split = data.size - 1
       while split > data.size - 4 && (data[split] & 0xc0) == 0x80
         split -= 1
       end
       @chunks << @spool.store(data[0, split])
-      tail = data[split..].dup
-      @pending.clear
-      @pending.write(tail)
+      tail = data[split..]
+      pending.clear
+      pending.write(tail)
     end
 
     def finish
       if failure = @failure
         raise failure
       end
-      @chunks << @spool.store(@pending.to_slice) unless @pending.empty?
-      @pending = IO::Memory.new
+      if pending = @pending
+        @chunks << @spool.store(pending.to_slice) unless pending.empty?
+        @pending = nil
+      end
       self
     end
 
     def to_json(json : JSON::Builder) : Nil
       json.string do |io|
-        @chunks.each { |chunk| io << @spool.load(chunk).scrub }
+        @chunks.each do |chunk|
+          text = @spool.load(chunk)
+          io << (text.ascii_only? ? text : text.scrub)
+        end
       end
     end
   end

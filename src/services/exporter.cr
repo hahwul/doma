@@ -82,10 +82,10 @@ module Doma
 
     private def each_snapshot_entry(db : Doma::Database, includes : Array(String)?, &)
       current = nil
-      db.each_snapshot_row(includes) do |(path, basename, tag, expires_at)|
+      db.each_snapshot_row(includes, ordered_tags: false) do |(path, basename, tag, expires_at)|
         entry = current
         unless entry && entry.path == path
-          yield entry if entry
+          yield order_tags(entry) if entry
           entry = Snapshot::Entry.new(path, [] of String, basename)
           current = entry
         end
@@ -95,7 +95,12 @@ module Doma
           (entry.expirations ||= {} of String => Int64)[tag] = expires_at
         end
       end
-      current.try { |entry| yield entry }
+      current.try { |entry| yield order_tags(entry) }
+    end
+
+    private def order_tags(entry : Snapshot::Entry) : Snapshot::Entry
+      entry.expirations = Entry.sort_tags!(entry.tags, entry.expirations)
+      entry
     end
 
     # `portable` makes the snapshot survive a different machine or user:

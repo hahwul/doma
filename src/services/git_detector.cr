@@ -20,7 +20,10 @@ module Doma
       # filtering signal — `auto_tag.git=true` users would just see
       # `#git` everywhere — so it's left off.
       def to_tags : Array(String)
-        [host, repo].compact.uniq!
+        tags = [] of String
+        host.try { |name| tags << name }
+        repo.try { |name| tags << name unless name == host }
+        tags
       end
     end
 
@@ -60,6 +63,7 @@ module Doma
       # Git recognizes URLs and SCP-style remotes by a colon before the
       # first slash. Otherwise, only absolute local paths are portable.
       return unless url && (url.starts_with?('/') || url.matches?(/\A[^\/:]+:/))
+      return url unless url.includes?('@')
       url.sub(%r{\A(https?://)[^/@]+@}i, "\\1")
         .sub(%r{\A([a-z][a-z0-9+.-]*://[^/@:]+):[^/@]*@}i, "\\1@")
     rescue IO::Error
@@ -141,6 +145,7 @@ module Doma
     # A comment starts outside double quotes. Strip whitespace around the
     # value before decoding quotes and escapes so quoted spaces survive.
     private def config_value(raw : String) : String?
+      return raw.strip unless raw.matches?(/["#;\\]/)
       match = raw.match(/\A((?:[^"#;\\]|"(?:[^"\\]|\\[ntb"\\])*"|\\[ntb"\\])*)(?=[#;]|\z)/)
       return unless match
 
@@ -175,12 +180,16 @@ module Doma
 
     # Map raw hostnames to short, friendly labels. Unknown hosts pass through
     # unchanged so users on self-hosted Forgejo/Gitea/etc still get a tag.
+    private HOSTS = {
+      "github.com" => "github", "gitlab.com" => "gitlab",
+      "bitbucket.org" => "bitbucket", "codeberg.org" => "codeberg",
+    }
+    private SUFFIXES = HOSTS.map { |domain, label| {".#{domain}", label} }
+
     private def host_label(host : String) : String
       h = host.downcase
-      # Exact host or subdomain — a substring check mislabels enterprise
-      # hosts like `github.company.com`.
-      known = {"github.com" => "github", "gitlab.com" => "gitlab", "bitbucket.org" => "bitbucket", "codeberg.org" => "codeberg"}
-      known.each { |domain, label| return label if h == domain || h.ends_with?(".#{domain}") }
+      HOSTS[h]?.try { |label| return label }
+      SUFFIXES.each { |suffix, label| return label if h.ends_with?(suffix) }
       h
     end
   end

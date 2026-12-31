@@ -12,7 +12,10 @@ module Doma
 
     # Returns the canonicalized tag or raises ValidationError.
     def tag!(raw : String) : String
-      cleaned = raw.strip
+      validate_tag!(raw.strip)
+    end
+
+    private def validate_tag!(cleaned : String) : String
       raise ValidationError.new("tag is empty") if cleaned.empty?
       if cleaned.bytesize > MAX_TAG_LEN
         raise ValidationError.new("tag '#{cleaned}' exceeds #{MAX_TAG_LEN} bytes")
@@ -41,7 +44,7 @@ module Doma
     # `-t ','`, `-t '  '`) instead of letting it slip through as a silent
     # no-op tag write that prints a misleading "added (no tags)".
     def split_tag_flag!(raw : String, flag : String = "-t") : Array(String)
-      parts = raw.split(',').map(&.strip).reject(&.empty?)
+      parts = raw.split(',').map!(&.strip).reject!(&.empty?)
       if parts.empty?
         raise ValidationError.new("tag is empty (#{flag} got an empty value)")
       end
@@ -56,9 +59,14 @@ module Doma
     def tags!(raw : Enumerable(String)) : Array(String)
       tags = [] of String
       raw.each do |value|
+        unless value.includes?(',')
+          tag = value.strip
+          tags << validate_tag!(tag) unless tag.empty?
+          next
+        end
         value.split(',') do |part|
           tag = part.strip
-          tags << tag!(tag) unless tag.empty?
+          tags << validate_tag!(tag) unless tag.empty?
         end
       end
       tags.uniq!
@@ -83,7 +91,7 @@ module Doma
       return if cleaned.empty?
       cleaned = cleaned[0, MAX_TAG_LEN].rstrip("/")
       return if cleaned.empty?
-      cleaned.matches?(TAG_PATTERN) ? cleaned : nil
+      cleaned
     end
 
     # `~`/absolute-aware `File.expand_path` that survives a deleted cwd.
@@ -180,7 +188,10 @@ module Doma
     # unset `$dir` in `doma rm "$dir"` can't act on the current directory.
     def canonicalize(raw : String) : String
       raise ValidationError.new("path is empty") if raw.empty?
-      expanded = expand_home(raw)
+      canonicalize_expanded(expand_home(raw))
+    end
+
+    def canonicalize_expanded(expanded : String) : String
       resolved = if File.exists?(expanded)
                    begin
                      File.realpath(expanded)

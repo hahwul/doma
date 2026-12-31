@@ -47,6 +47,11 @@ class Doma::Database
       return {id, true}
     end
 
+    {insert_directory_tx(cnn, abs, now, basename).first, false}
+  end
+
+  # Caller already checked for an existing path under the writer lock.
+  def insert_directory_tx(cnn : DB::Connection, abs : String, now : Int64, basename : String = File.basename(abs)) : {Int64, String}
     short_id = Migrations.generate_short_id(cnn)
     result = cnn.exec(
       "INSERT INTO directories (path, basename, short_id, created_at) VALUES (?, ?, ?, ?)",
@@ -54,7 +59,7 @@ class Doma::Database
     )
     # An ignored insert leaves last_insert_id pointing at an unrelated row.
     raise ConflictError.new("could not register #{abs}") unless result.rows_affected == 1
-    {result.last_insert_id, false}
+    {result.last_insert_id, short_id}
   end
 
   # Keep every batch in the caller's transaction. Re-tagging refreshes
@@ -70,6 +75,22 @@ class Doma::Database
                  "ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at = excluded.expires_at " \
                  "WHERE directory_tags.expires_at IS NOT excluded.expires_at"
                end
+    return if tags.empty?
+    if tags.size == 1
+      tag = tags.first
+      tag_id = cnn.query_one?("SELECT id FROM tags WHERE name = ?", tag, as: Int64)
+      unless tag_id
+        inserted = cnn.exec("INSERT INTO tags (name, created_at) VALUES (?, ?)", tag, now)
+        raise ConflictError.new("could not register tag #{tag}") unless inserted.rows_affected == 1
+        tag_id = inserted.last_insert_id
+      end
+      cnn.exec(<<-SQL, directory_id, tag_id, yield tag)
+        INSERT INTO directory_tags (directory_id, tag_id, expires_at)
+        VALUES (?, ?, ?)
+        #{conflict}
+        SQL
+      return
+    end
     Sql.each_batch(tags, per_row: 2, fixed: 1) do |batch|
       pairs = Sql.placeholders_for(batch.size, "(?, ?)")
       args = Array(DB::Any).new(batch.size * 2 + 1)
@@ -154,7 +175,7 @@ class Doma::Database
     expanded = Validator.expand_home(path)
     expanded = expanded.rchop('/') unless expanded == "/"
     return expanded if @db.query_one?("SELECT 1 FROM directories WHERE path = ?", expanded, as: Int64)
-    Validator.canonicalize(path)
+    Validator.canonicalize_expanded(expanded)
   end
 
   def remove_tags(path : String, tags : Array(String)) : RemoveTagsResult
@@ -276,7 +297,7 @@ class Doma::Database
   def bump_used!(path : String)
     abs = row_path(path)
     @db.exec(
-      "UPDATE directories SET last_used_at = ? WHERE path = ?",
+      "UPDATE directories SET last_used_at = ?1 WHERE path = ?2 AND last_used_at != ?1",
       Time.utc.to_unix, abs
     )
   end
@@ -337,7 +358,6 @@ class Doma::Database
           "#{MERGE_KEEP_LONGER_TTL}",
           existing, old_id
         )
-        cnn.exec("DELETE FROM directory_tags WHERE tag_id = ?", old_id)
         cnn.exec("DELETE FROM tags WHERE id = ?", old_id)
         result = :merged
       else

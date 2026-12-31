@@ -27,7 +27,11 @@ module Doma
         tag_includes : Array(String),
         tag_excludes : Array(String),
         id_prefixes : Array(String),
-        terms : Array(Term)
+        terms : Array(Term) do
+        def gated? : Bool
+          !tag_includes.empty? || !tag_excludes.empty? || !id_prefixes.empty?
+        end
+      end
 
       record Scored, entry : Entry, score : Int32, positions : Array(Int32)
 
@@ -42,6 +46,7 @@ module Doma
           return if query.empty?
           parsed = Query.parse(query)
           if parsed.terms.empty?
+            return unless parsed.gated?
             indices = [] of Int32
             Query.each_candidate(@entries, parsed) { |_, i| indices << i }
             @indices = indices
@@ -65,12 +70,13 @@ module Doma
       end
 
       def parse(raw : String) : Parsed
+        TagGlob.trim_cache
         tag_includes = [] of String
         tag_excludes = [] of String
         id_prefixes = [] of String
         terms = [] of Term
 
-        raw.unicode_normalize(:nfc).split.each do |tok|
+        raw.unicode_normalize(:nfc).split do |tok|
           if v = strip_prefix(tok, "tag:")
             tag_includes << v unless v.empty?
           elsif v = strip_prefix(tok, "-tag:") || strip_prefix(tok, "!tag:")
@@ -92,10 +98,15 @@ module Doma
       # order — so an empty query preserves the caller's ordering (recency).
       def filter(entries : Array(Entry), parsed : Parsed) : Array(Scored)
         patterns = parsed.terms.map { |term| Fuzzy::Pattern.new(term.text, basename_bonus: !term.path_only) }
+        if patterns.empty? && !parsed.gated?
+          return entries.map { |entry| Scored.new(entry, 0, [] of Int32) }
+        end
         scored = [] of Scored
+        # Limit the initial reservation for large pasted queries.
+        capacity = Math.min(parsed.terms.sum(&.text.size), 128)
         # A rejected path leaves no retained highlights. Transfer
         # ownership of the buffer only when a match survives.
-        positions = [] of Int32
+        positions = Array(Int32).new(capacity)
 
         needs_sort = false
         each_candidate(entries, parsed) do |entry|
@@ -107,7 +118,7 @@ module Doma
           if total = score_path(entry.path, patterns, positions)
             needs_sort = true if !scored.empty? && total > scored.last.score
             scored << Scored.new(entry, total, positions)
-            positions = [] of Int32
+            positions = Array(Int32).new(capacity)
           else
             positions.clear unless positions.empty?
           end
@@ -120,6 +131,10 @@ module Doma
 
       def each_candidate(entries : Array(Entry), parsed : Parsed, &)
         has_tags = !parsed.tag_includes.empty? || !parsed.tag_excludes.empty?
+        unless parsed.gated?
+          entries.each_with_index { |entry, index| yield entry, index }
+          return
+        end
         entries.each_with_index do |entry, index|
           next unless id_satisfy?(entry, parsed)
           next if has_tags && !TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
@@ -153,7 +168,12 @@ module Doma
           # Only a space can bridge two displayed tags. A leading
           # hash matches the start of an individual tag label.
           if @join
-            labels = entry.tags.join(' ') { |tag| "##{tag}" }
+            labels = String.build do |io|
+              entry.tags.each_with_index do |tag, i|
+                io << ' ' unless i.zero?
+                io << '#' << tag
+              end
+            end
             Entry.search_text(labels).includes?(@term)
           elsif prefix = @prefix
             entry.tags.any? do |tag|
@@ -168,19 +188,26 @@ module Doma
 
       private def score_path(path : String, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)) : Int32?
         # Match the same NFC path the TUI draws, including on macOS.
-        path = path.unicode_normalize(:nfc)
+        path = path.unicode_normalize(:nfc) unless path.ascii_only?
         total = 0
         patterns.each do |pattern|
           score = pattern.append_score(path, positions)
           return unless score
           total += score
         end
-        positions.uniq!.sort! if patterns.size > 1
+        if patterns.size > 1
+          previous = -1
+          positions.sort!.reject! do |index|
+            duplicate = previous == index
+            previous = index
+            duplicate
+          end
+        end
         total
       end
 
       private def strip_prefix(token : String, prefix : String) : String?
-        token.starts_with?(prefix) ? token[prefix.size..] : nil
+        token.starts_with?(prefix) ? token.byte_slice(prefix.bytesize..) : nil
       end
 
       private def id_satisfy?(entry : Entry, parsed : Parsed) : Bool

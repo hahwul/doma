@@ -54,8 +54,7 @@ class Doma::Database
            FROM tags t2
            INNER JOIN directory_tags dt2 ON dt2.tag_id = t2.id
            WHERE dt2.directory_id = d.id
-             AND (dt2.expires_at IS NULL OR dt2.expires_at > #{NOW_EPOCH})
-           ORDER BY t2.name)) AS joined_tags
+             AND (dt2.expires_at IS NULL OR dt2.expires_at > #{NOW_EPOCH}))) AS joined_tags
     SQL
 
   TAGS_GROUP_CONCAT_ALL = <<-SQL
@@ -63,8 +62,7 @@ class Doma::Database
      FROM (SELECT t2.name
            FROM tags t2
            INNER JOIN directory_tags dt2 ON dt2.tag_id = t2.id
-           WHERE dt2.directory_id = d.id
-           ORDER BY t2.name)) AS joined_tags
+           WHERE dt2.directory_id = d.id)) AS joined_tags
     SQL
 
   # Conflict action for merge-style INSERTs into `directory_tags`

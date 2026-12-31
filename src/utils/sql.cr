@@ -20,15 +20,16 @@ module Doma
       if values.size <= size
         yield values
       else
-        values.each_slice(size) { |batch| yield batch }
+        0.step(to: values.size - 1, by: size) { |offset| yield values[offset, size] }
       end
     end
 
     # Produce an IN-list or a multi-row VALUES tail.
     def placeholders_for(n : Int, group : String = "?") : String
       raise ArgumentError.new("negative placeholder count") if n < 0
+      return "" if n.zero?
       return group if n == 1
-      String.build do |io|
+      String.build((group.bytesize + 1) * n - 1) do |io|
         n.times do |index|
           io << ',' unless index.zero?
           io << group

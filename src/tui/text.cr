@@ -14,6 +14,7 @@ module Doma
       end
 
       def char_width(c : Char) : Int32
+        return 1 if 32 <= c.ord <= 126
         Termisu::UnicodeWidth.codepoint_width(c.ord).to_i
       end
 
@@ -48,15 +49,18 @@ module Doma
         Math.min(preferred, available)
       end
 
+      TAG_PROMPT       = "tags (space-separated) › "
+      TAG_PROMPT_WIDTH = Text.display_width(TAG_PROMPT)
+
       def tag_prompt(columns : Int32) : String
-        full = "tags (space-separated) › "
         # Leave four columns for input and one for the cursor.
-        columns >= display_width(full) + 5 ? full : "tags › "
+        columns >= TAG_PROMPT_WIDTH + 5 ? TAG_PROMPT : "tags › "
       end
 
       # The longest suffix of `text` that fits in `room` columns, so the end
       # being typed (and the cursor after it) stays visible.
       def tail_fit(text : String, room : Int) : String
+        return text if text.bytesize <= room
         reader = Char::Reader.new(text, text.bytesize)
         start = text.bytesize
         while char = reader.previous_char?
@@ -74,12 +78,11 @@ module Doma
       # byte becomes `?` so the row stays recognizable. Tab (0x09) passes
       # through — terminals render it as a gap, not an injection.
       def sanitize(text : String) : String
-        return text unless text.each_char.any? { |c| control_byte?(c) }
-        text.gsub { |c| control_byte?(c) ? '?' : c }
+        return text unless text.each_byte.any? { |byte| control_byte?(byte) }
+        text.gsub { |c| control_byte?(c.ord) ? '?' : c }
       end
 
-      private def control_byte?(c : Char) : Bool
-        ord = c.ord
+      private def control_byte?(ord : Int) : Bool
         (ord < 0x20 && ord != 0x09) || ord == 0x7f
       end
 

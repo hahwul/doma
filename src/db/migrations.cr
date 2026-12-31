@@ -81,10 +81,9 @@ module Doma
         # allocation + reseed like `Random.new` would incur, and this
         # runs once per inserted row.
         candidate = Random::Secure.random_bytes(SHORT_ID_BYTES).hexstring[0, SHORT_ID_CHARS]
-        existing = db.scalar(
-          "SELECT COUNT(*) FROM directories WHERE short_id = ?", candidate
-        ).as(Int64)
-        return candidate if existing == 0
+        return candidate unless db.query_one?(
+                                  "SELECT 1 FROM directories WHERE short_id = ?", candidate, as: Int64
+                                )
       end
     end
 
@@ -170,8 +169,11 @@ module Doma
     end
 
     private def self.column_exists?(cnn : DB::Connection, table : String, column : String) : Bool
-      cnn.query_all("PRAGMA table_info(#{table})", as: {Int32, String, String, Int32, String?, Int32})
-        .any? { |row| row[1] == column }
+      cnn.query_each("PRAGMA table_info(#{table})") do |row|
+        row.read(Int32)
+        return true if row.read(String) == column
+      end
+      false
     end
   end
 end

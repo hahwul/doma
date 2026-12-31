@@ -22,9 +22,9 @@ module Doma
     # Compiled-regex memo keyed by the raw glob pattern. A single
     # `doma run 'work/*' -- …` (or `list -t 'proj/*'`) calls `match?` once
     # per tag per directory, all with the *same* pattern; without this
-    # cache each call recompiles an identical regex. Patterns per process
-    # are few and short-lived, so the unbounded map can't grow unboundedly
-    # in practice.
+    # cache each call recompiles an identical regex. Trim between
+    # finder edits so even a long selector list compiles once per pass.
+    private CACHE_LIMIT = 128
     @@regex_cache = {} of String => Regex
 
     # Comfortably above any real tag glob (`work/**`, `proj-*`, …) but far
@@ -90,6 +90,10 @@ module Doma
     # glob → regex mapping is pure, so caching by pattern string is safe.
     private def to_regex(pattern : String) : Regex
       @@regex_cache[pattern] ||= compile_regex(pattern)
+    end
+
+    def trim_cache : Nil
+      @@regex_cache.clear if @@regex_cache.size > CACHE_LIMIT
     end
 
     # Compile a pattern to a Crystal regex. The alternation tries `**`

@@ -17,7 +17,7 @@ module Doma
     # regex already rules out `/`, `.`, `~`, and other path-ish chars, so
     # callers don't need to belt-and-suspender those explicitly.
     def looks_like?(raw : String) : Bool
-      raw.matches?(SHAPE)
+      4 <= raw.bytesize <= 16 && raw.matches?(SHAPE)
     end
 
     # Returns the matching path for a unique prefix, nil for no hits, or

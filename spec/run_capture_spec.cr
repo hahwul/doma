@@ -29,3 +29,17 @@ describe Doma::RunCapture do
     spool.try &.close
   end
 end
+
+describe Doma::RunCapture do
+  it "replays an empty stream and a mix of complete and split blocks" do
+    spool = Doma::RunSpool.new(0)
+    capture = Doma::RunCapture.new(spool)
+    empty = Doma::RunCapture.new(spool)
+    data = "a" * 65536 + "b" * 65535 + "한" + "c" * 65532 + "🍜" + "\xff"
+    IO.copy(IO::Memory.new(data), capture)
+    JSON.parse(empty.finish.to_json).as_s.should eq("")
+    JSON.parse(capture.finish.to_json).as_s.should eq(data.scrub)
+  ensure
+    spool.try &.close
+  end
+end

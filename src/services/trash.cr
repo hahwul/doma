@@ -218,12 +218,13 @@ module Doma
 
           merged = !existing.nil?
           directory_id : Int64 = existing || begin
-            cnn.exec(
+            inserted = cnn.exec(
               "INSERT INTO directories (path, basename, short_id, created_at, last_used_at) " \
               "VALUES (?, ?, ?, ?, ?)",
               entry.path, entry.basename, entry.short_id, entry.created_at || now, entry.last_used_at
             )
-            cnn.scalar("SELECT id FROM directories WHERE path = ?", entry.path).as(Int64)
+            raise ConflictError.new("could not restore #{entry.path}") unless inserted.rows_affected == 1
+            inserted.last_insert_id
           end
 
           db.attach_tags_tx(cnn, directory_id, entry.tags, now, keep_existing: true) do |tag|

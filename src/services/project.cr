@@ -28,7 +28,12 @@ module Doma
     # Best-effort like the other auto-tag sources: an unreadable marker
     # (dir without search permission) counts as absent instead of raising.
     def types(dir : String) : Array(String)
-      MARKERS.compact_map { |file, tag| tag if marker?(File.join(dir, file)) }.uniq!
+      types = [] of String
+      MARKERS.each do |file, tag|
+        next if types.includes?(tag)
+        types << tag if marker?(File.join(dir, file))
+      end
+      types
     end
 
     private def marker?(path : String) : Bool

@@ -67,28 +67,31 @@ module Doma
         # A miss may leave a partial match, discarded with the row.
         def append_score(target : String, positions : Array(Int32)) : Int32?
           return 0 if @chars.empty?
+          return if @chars.size > target.bytesize
           start = positions.size
           matched = 0
           wanted = @chars.first
 
           total = 0
           gap_total = 0
+          last_index = -1
           previous = '\0'
 
           target.each_char_with_index do |char, index|
-            if char.downcase == wanted
+            if (char.ascii? ? char.downcase(:ascii) : char.downcase) == wanted
               total += MATCH
               total += BOUNDARY if index == 0 || BOUNDARY_BEFORE.includes?(previous)
               total += CAMEL if index > 0 && char.uppercase? && previous.lowercase?
 
               if matched > 0
-                gap = index - positions.last - 1
+                gap = index - last_index - 1
                 total += CONSECUTIVE if gap == 0
                 gap_total += gap
               else
                 total += index == 0 ? START : -LEAD_GAP
               end
 
+              last_index = index
               positions << index
               matched += 1
               break if matched == @chars.size

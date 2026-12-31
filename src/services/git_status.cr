@@ -58,26 +58,25 @@ module Doma
       !Process.find_executable("git").nil?
     end
 
+    private STATUS_ARGS = %w[status --porcelain=v2 --branch --show-stash --untracked-files=all]
+
     def probe(path : String) : Status
       # git exits non-zero (128) outside a work tree; 0 for both clean
       # and dirty repos. So success cleanly separates repo from non-repo.
       # The dirty count is per file and must hold even if the user's git
       # config hides untracked files or collapses them into directories.
-      read_status(path, %w[status --porcelain=v2 --branch --show-stash --untracked-files=all])
+      read_status(path, STATUS_ARGS)
     end
 
     # Branch and upstream selectors never inspect dirty counts. Keep
     # using status so bare repos are rejected and unborn branches work.
     # Only @dirty needs to enumerate untracked files and submodules.
     def probe_selector(path : String, *, dirty : Bool) : Status
-      args = %w[status --porcelain=v2 --branch]
-      if dirty
-        args << "--untracked-files=all"
-      else
-        args << "--untracked-files=no" << "--ignore-submodules=all"
-      end
-      read_status(path, args)
+      read_status(path, dirty ? DIRTY_ARGS : BRANCH_ARGS)
     end
+
+    private DIRTY_ARGS  = %w[status --porcelain=v2 --branch --untracked-files=all]
+    private BRANCH_ARGS = %w[status --porcelain=v2 --branch --untracked-files=no --ignore-submodules=all]
 
     private def read_status(path : String, args : Array(String)) : Status
       status = read_git(path, args) { |io| parse(io) } || NON_GIT
@@ -108,7 +107,7 @@ module Doma
     private def read_git(path : String, args : Array(String), &)
       result = Process.run(
         "git",
-        args: ["--no-optional-locks", "-c", "core.fsmonitor=", "-C", path] + args,
+        args: ["--no-optional-locks", "-c", "core.fsmonitor=", "-C", path].concat(args),
         output: Process::Redirect::Pipe,
         error: Process::Redirect::Close,
         input: Process::Redirect::Close,
@@ -175,25 +174,21 @@ module Doma
         line = raw.chomp
         next if line.empty?
 
-        if line.starts_with?("# stash ")
-          stash = line[8..].to_i? || 0
-          next
-        end
-
-        if line.starts_with?("# branch.")
-          key, _, val = line[2..].partition(' ')
-          case key
-          when "branch.head"
+        if line.starts_with?('#')
+          if line.starts_with?("# stash ")
+            stash = line.byte_slice(8..).to_i? || 0
+          elsif line.starts_with?("# branch.head ")
+            val = line.byte_slice(14..)
             if val == "(detached)"
               detached = true
             else
               branch = val
             end
-          when "branch.upstream"
+          elsif line.starts_with?("# branch.upstream ")
+            val = line.byte_slice(18..)
             upstream = val unless val.empty?
-          when "branch.ab"
-            # e.g. "+2 -1" → ahead 2, behind 1.
-            val.split(' ') do |tok|
+          elsif line.starts_with?("# branch.ab ")
+            line.byte_slice(12..).split(' ') do |tok|
               if tok.starts_with?('+')
                 ahead = tok[1..].to_i? || 0
               elsif tok.starts_with?('-')
@@ -203,9 +198,8 @@ module Doma
           end
           next
         end
-        next if line.starts_with?('#')
 
-        case line[0]?
+        case line.byte_at(0).chr
         when '1', '2'
           modified += 1
           # Porcelain v2 fixes the 2-char XY field at a known offset:
@@ -213,9 +207,9 @@ module Doma
           # directly instead of splitting the whole line into ~9 tokens;
           # this runs once per changed file across the whole sweep.
           # X != '.' → staged, Y != '.' → unstaged (a file can be both).
-          x = line[2]?
-          y = line[3]?
-          if x && y
+          if line.bytesize >= 4
+            x = line.byte_at(2).chr
+            y = line.byte_at(3).chr
             staged += 1 if x != '.'
             unstaged += 1 if y != '.'
           end

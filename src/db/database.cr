@@ -75,12 +75,13 @@ module Doma
         end
       else
         parent = File.dirname(target)
-        if Dir.exists?(parent) && !File::Info.writable?(parent)
+        exists = Dir.exists?(parent)
+        if exists && !File::Info.writable?(parent)
           raise Doma::ConfigError.new("cannot create database in non-writable directory: #{parent}")
         end
         # Same opaque-error trap for a missing parent (`DOMA_DB` /
         # `db_path` pointing into a directory that doesn't exist yet).
-        unless Dir.exists?(parent)
+        unless exists
           begin
             FileUtils.mkdir_p(parent)
           rescue File::AlreadyExistsError

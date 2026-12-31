@@ -99,7 +99,9 @@ module Doma::CLI
       end
 
       states = probe_all(entries, jobs)
-      states.reject! { |s| probe_excludes.any? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } }
+      unless probe_excludes.empty?
+        states.reject! { |s| probe_excludes.any? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } }
+      end
       if states.empty?
         if filtered
           hint = Doma::Database.open { |db| SweepArgs.miss_hint(tags, db) } unless tags.empty?
@@ -115,8 +117,11 @@ module Doma::CLI
       end
 
       # A gone path or non-repo probes as NON_GIT, which is in none of them.
-      states.select! { |s| probe_sets.all? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } } unless probe_sets.empty?
-      states.select! { |s| s.status.branch == branch } if branch
+      if branch || !probe_sets.empty?
+        states.select! do |s|
+          (!branch || s.status.branch == branch) && probe_sets.all? { |name| SweepArgs::STATUS_SETS[name].call(s.status) }
+        end
+      end
       # Commit age is a second git call, so only for the rows that survived.
       # (`jobs` is captured by the option block, so it needs a local to narrow.)
       j = jobs
@@ -151,8 +156,9 @@ module Doma::CLI
     # Results come back in input order, so the rendered table stays
     # path-sorted regardless of which probe finishes first.
     private def probe_all(entries : Array(Doma::Entry), jobs : Int32?) : Array(RepoState)
-      Doma::Parallel.map(entries, jobs || Doma::Parallel.default_jobs) do |entry|
-        inspect_one(entry)
+      states = entries.map { |entry| RepoState.new(entry, true, Doma::GitStatus::NON_GIT) }
+      Doma::Parallel.map!(states, jobs || Doma::Parallel.default_jobs) do |state|
+        inspect_one(state.entry)
       rescue ex : Doma::Error
         # git couldn't be spawned at all: a "not a git repo" row would be
         # a wrong answer, so let the clear error end the sweep.
@@ -162,7 +168,7 @@ module Doma::CLI
         # Don't re-stat here: an unstat-able path (EACCES on a parent) is
         # what usually lands us here, and it would raise again. It's not
         # known to be gone, so don't steer toward `prune --gone`.
-        RepoState.new(entry, true, Doma::GitStatus::NON_GIT)
+        state
       end
     end
 
@@ -177,18 +183,27 @@ module Doma::CLI
       color = Doma::Logger.color_enabled?
       # Display width, not `size`: a CJK/Hangul char takes two columns.
       # Sanitize first so a control byte is neither drawn nor counted.
-      shown = states.map { |s| Doma::TUI::Text.sanitize(s.entry.path) }
-      width = shown.max_of { |path| Doma::TUI::Text.display_width(path) }
+      width = 0
+      shown = states.map do |state|
+        text = Doma::TUI::Text.sanitize(state.entry.path)
+        columns = Doma::TUI::Text.display_width(text)
+        width = Math.max(width, columns)
+        {text, columns}
+      end
 
       states.each_with_index do |s, i|
-        text = shown[i]
+        text, columns = shown[i]
         path = color ? text.colorize(:cyan).to_s : text
         # Pad the plain text; colorized strings carry invisible ANSI
         # bytes that would throw the column math off.
-        pad = " " * (width - Doma::TUI::Text.display_width(text))
-        cells = [status_cell(s, color), branch_cell(s, color), ab_cell(s, color), stash_cell(s, color), age_cell(s, color)]
-          .reject(&.empty?).join("  ")
-        puts "#{path}#{pad}  #{cells}".rstrip
+        pad = " " * (width - columns)
+        STDOUT << path << pad << "  " << status_cell(s, color)
+        if s.status.git
+          {branch_cell(s, color), ab_cell(s, color), stash_cell(s, color), age_cell(s, color)}.each do |cell|
+            STDOUT << "  " << cell unless cell.empty?
+          end
+        end
+        STDOUT.puts
       end
 
       puts ""
@@ -219,11 +234,13 @@ module Doma::CLI
     private def ab_cell(s : RepoState, color : Bool) : String
       return "" unless s.exists && s.status.git
       st = s.status
-      parts = [] of String
-      parts << "↓#{st.behind}" if st.behind > 0
-      parts << "↑#{st.ahead}" if st.ahead > 0
-      return "" if parts.empty?
-      out = parts.join(' ')
+      out = if st.behind > 0
+              st.ahead > 0 ? "↓#{st.behind} ↑#{st.ahead}" : "↓#{st.behind}"
+            elsif st.ahead > 0
+              "↑#{st.ahead}"
+            else
+              return ""
+            end
       color ? out.colorize(:yellow).to_s : out
     end
 
@@ -239,10 +256,18 @@ module Doma::CLI
     end
 
     private def summary_line(states : Array(RepoState), color : Bool) : String
-      dirty = states.count { |s| s.exists && s.status.git && !s.status.clean? }
-      ahead = states.count { |s| s.exists && s.status.git && s.status.ahead > 0 }
-      behind = states.count { |s| s.exists && s.status.git && s.status.behind > 0 }
-      gone = states.count { |s| !s.exists }
+      dirty = ahead = behind = gone = 0
+      states.each do |state|
+        unless state.exists
+          gone += 1
+          next
+        end
+        status = state.status
+        next unless status.git
+        dirty += 1 unless status.clean?
+        ahead += 1 if status.ahead > 0
+        behind += 1 if status.behind > 0
+      end
 
       bits = ["#{states.size} repo#{states.size == 1 ? "" : "s"}"]
       bits << "#{dirty} dirty" if dirty > 0

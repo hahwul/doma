@@ -30,8 +30,11 @@ module Doma::CLI
 
     private record Filter, includes : Array(String), excludes : Array(String), any_tags : Set(String), query : String? do
       def matches?(entry : Doma::Entry) : Bool
+        unless includes.empty? && excludes.empty? && any_tags.empty?
+          return false unless Doma::TagGlob.satisfy?(entry.tags, includes, excludes, any_tags)
+        end
         term = query
-        (!term || entry.matches_query?(term)) && Doma::TagGlob.satisfy?(entry.tags, includes, excludes, any_tags)
+        !term || entry.matches_query?(term)
       end
     end
 
@@ -312,7 +315,7 @@ module Doma::CLI
         @buckets.keys.sort!.each do |tag|
           yield tag, @buckets[tag] unless tag.empty?
         end
-        yield "", @buckets[""] if @buckets.has_key?("")
+        @buckets[""]?.try { |rows| yield "", rows }
       end
     end
 
@@ -322,7 +325,8 @@ module Doma::CLI
         if paths_only
           STDOUT << entry.path << sep
         else
-          puts render_row(entry, check_existence, color)
+          write_text_row(STDOUT, entry, check_existence, color)
+          STDOUT.puts
         end
         return
       end
@@ -331,7 +335,7 @@ module Doma::CLI
       elsif json_mode
         groups.add(entry.tags, JSON.build { |json| write_row(json, entry, check_existence) })
       else
-        groups.add(entry.tags, render_row(entry, check_existence, color))
+        groups.add(entry.tags, String.build { |io| write_text_row(io, entry, check_existence, color) })
       end
     end
 
@@ -444,7 +448,8 @@ module Doma::CLI
       pick_miss!(db, tags, excludes, any_tags, query) if entries.empty?
 
       if pick_query
-        entries = Doma::TUI::Query.contains(entries, pick_query)
+        term = Doma::TUI::Query::Substring.new(pick_query)
+        entries.select! { |entry| term.matches?(entry) }
         raise Doma::NotFoundError.new("no directories match '#{pick_query}'") if entries.empty?
       end
 
@@ -540,22 +545,20 @@ module Doma::CLI
     # Shared row formatter for the default (non-paths, non-json) output.
     # Extracted so the grouped renderer can prefix each line with two
     # spaces of indent without duplicating the column logic.
-    private def render_row(e : Doma::Entry, check_existence : Bool, color : Bool) : String
+    private def write_text_row(io : IO, e : Doma::Entry, check_existence : Bool, color : Bool) : Nil
       shown = Doma::TUI::Text.sanitize(e.path)
-      String.build do |io|
-        if color
-          io << e.short_id.colorize(:dark_gray) << "  " << shown.colorize(:cyan)
-        else
-          io << e.short_id << "  " << shown
-        end
-        io << '\t'
-        e.tags.each_with_index do |tag, index|
-          io << ' ' unless index.zero?
-          Doma::TagRenderer.write(io, tag, e.expirations.try(&.[tag]?), color)
-        end
-        if check_existence && gone?(e.path)
-          io << ' ' << (color ? "[gone]".colorize(:red) : "[gone]")
-        end
+      if color
+        io << e.short_id.colorize(:dark_gray) << "  " << shown.colorize(:cyan)
+      else
+        io << e.short_id << "  " << shown
+      end
+      io << '\t'
+      e.tags.each_with_index do |tag, index|
+        io << ' ' unless index.zero?
+        Doma::TagRenderer.write(io, tag, e.expirations.try(&.[tag]?), color)
+      end
+      if check_existence && gone?(e.path)
+        io << ' ' << (color ? "[gone]".colorize(:red) : "[gone]")
       end
     end
 

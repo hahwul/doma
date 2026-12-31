@@ -114,3 +114,12 @@ describe Doma::TagGlob do
     end
   end
 end
+
+describe Doma::TagGlob do
+  it "can recompile evicted patterns without changing segment matching" do
+    300.times { |i| Doma::TagGlob.match?("a#{i}/*", "a#{i}/x").should be_true }
+    Doma::TagGlob.trim_cache
+    Doma::TagGlob.match?("a0/*", "a0/x/y").should be_false
+    Doma::TagGlob.match?("a0/*", "a0/x").should be_true
+  end
+end

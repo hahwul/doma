@@ -61,9 +61,12 @@ class Doma::Database
         return literal_scope([] of String, [] of String, include_expired, any_tags)
       end
       if selector.is_a?(Array) && selector.size > 1
-        small = selector.first(4).find { |name| !TagGlob.pattern?(name) && sparse_tags?([name]) }
+        small = selector.each.first(4).find { |name| !TagGlob.pattern?(name) && sparse_tags?([name]) }
         tag = small || tag
       end
+    end
+    if tag && !paths && !TagGlob.pattern?(tag)
+      return literal_scope([tag], [] of String, include_expired, Set(String).new)
     end
     return {"WHERE 0", [] of String} if paths && paths.empty?
     args = tag ? [tag] : [] of String
@@ -163,7 +166,7 @@ class Doma::Database
   end
 
   private def literal_scope(includes, excludes, include_expired, any_tags)
-    tags = includes.uniq
+    tags = includes.size > 1 ? includes.uniq : includes
     # SQLite commonly drives the join from the first binding. Prefer
     # the smaller set when just one of the two tags is widespread.
     if tags.size == 2 && !sparse_tags?([tags.first]) && sparse_tags?([tags.last])
@@ -191,7 +194,7 @@ class Doma::Database
       predicates << "d.id NOT IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
                     "WHERE t.name IN (#{Sql.placeholders_for(excludes.size)})#{expiry})"
     end
-    args = tags + excludes
+    args = excludes.empty? && any_tags.empty? ? tags : tags + excludes
     unless any_tags.empty?
       predicates << "d.id IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
                     "WHERE t.name IN (#{Sql.placeholders_for(any_tags.size)})#{expiry})"
@@ -247,17 +250,14 @@ class Doma::Database
   # Sort one directory at a time. Adding t.name to ORDER BY makes
   # SQLite sort repeated directory metadata for every association.
   private def sort_tags(entry : Entry) : Entry
-    entry.tags.sort!
-    if (deadlines = entry.expirations) && deadlines.size > 1
-      entry.expirations = deadlines.keys.sort!.to_h { |name| {name, deadlines[name]} }
-    end
+    entry.expirations = Entry.sort_tags!(entry.tags, entry.expirations)
     entry
   end
 
   # A single SQLite statement gives export a consistent view of tags
   # and deadlines even when another shell re-tags a directory mid-read.
   # Filter on the join so untagged and fully expired paths survive.
-  def each_snapshot_row(tag : TagSelector? = nil, &)
+  def each_snapshot_row(tag : TagSelector? = nil, *, ordered_tags : Bool = true, &)
     # Use the tag index to narrow candidates before decoding every path.
     # The join below applies one cutoff to all tags, including this one.
     scope, args = directory_scope(tag, true, nil)
@@ -272,7 +272,7 @@ class Doma::Database
         AND (dt.expires_at IS NULL OR dt.expires_at > ?)
       LEFT JOIN tags t ON t.id = dt.tag_id
       #{scope}
-      ORDER BY d.path, t.name
+      ORDER BY d.path#{ordered_tags ? ", t.name" : ""}
       SQL
       id, tag, expiry = row.read(Int64, String?, Int64?)
       if id != previous_id
@@ -306,10 +306,20 @@ class Doma::Database
   # directory lookup, and only when hiding basename aliases. In that
   # branch dt.directory_id is unambiguous (one active association).
   def each_tag_summary(*, check_name : Bool = false, &)
-    basename = check_name ? "CASE WHEN COUNT(*) = 1 THEN " \
-                            "(SELECT basename FROM directories WHERE id = dt.directory_id) END" : "NULL"
+    unless check_name
+      @db.query_each(<<-SQL) do |row|
+        SELECT t.name, (SELECT COUNT(*) FROM directory_tags dt
+                        WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+        FROM tags t ORDER BY t.name
+        SQL
+        name, count = row.read(String, Int64)
+        yield TagSummary.new(name, count), false unless count.zero?
+      end
+      return
+    end
     @db.query_each(<<-SQL) do |row|
-      SELECT t.name, COUNT(*) AS cnt, #{basename}
+      SELECT t.name, COUNT(*) AS cnt, CASE WHEN COUNT(*) = 1 THEN
+          (SELECT basename FROM directories WHERE id = dt.directory_id) END
       #{LIVE_BINDINGS}
       GROUP BY t.name
       ORDER BY t.name
@@ -385,7 +395,7 @@ class Doma::Database
     # A repeated id must count only once, even across batch boundaries.
     now = Time.utc.to_unix
     count = 0_i64
-    Sql.each_batch(ids.uniq, fixed: 1) do |batch|
+    Sql.each_batch(ids.size < Sql::MAX_BINDS ? ids : ids.uniq, fixed: 1) do |batch|
       count += @db.scalar(
         "SELECT COUNT(*) FROM directory_tags WHERE expires_at <= ? " \
         "AND directory_id IN (#{Sql.placeholders_for(batch.size)})",
@@ -422,15 +432,31 @@ class Doma::Database
 
   # Include lapsed deadlines when inspecting or trashing a directory.
   def tag_expirations(directory_id : Int64, *, include_past : Bool = false) : Hash(String, Int64)
-    tag_expirations_bulk([directory_id], include_past: include_past)[directory_id]? || {} of String => Int64
+    deadlines = {} of String => Int64
+    condition = include_past ? "IS NOT NULL" : "> #{NOW_EPOCH}"
+    @db.query_each(<<-SQL, directory_id) do |row|
+      SELECT t.name, dt.expires_at FROM directory_tags dt
+      JOIN tags t ON t.id = dt.tag_id
+      WHERE dt.directory_id = ? AND dt.expires_at #{condition}
+      ORDER BY t.name
+      SQL
+      name, at = row.read(String, Int64)
+      deadlines[name] = at
+    end
+    deadlines
   end
 
   # Use one cutoff for all batches. Each directory belongs to one batch,
   # so ordering by name keeps its JSON output stable.
   def tag_expirations_bulk(ids : Array(Int64), *, include_past : Bool = false) : Hash(Int64, Hash(String, Int64))
     result = {} of Int64 => Hash(String, Int64)
+    return result if ids.empty?
     cutoff = include_past ? nil : Time.utc.to_unix
-    Sql.each_batch(ids.uniq, fixed: 1) do |batch|
+    if ids.size >= Sql::MAX_BINDS
+      # A negative probe is itself a complete answer at this instant.
+      return result unless @db.query_one?("SELECT 1 FROM directory_tags WHERE expires_at IS NOT NULL LIMIT 1", as: Int64)
+    end
+    Sql.each_batch(ids.size < Sql::MAX_BINDS ? ids : ids.uniq, fixed: 1) do |batch|
       @db.query_each(
         "SELECT dt.directory_id, t.name, dt.expires_at FROM directory_tags dt " \
         "INNER JOIN tags t ON t.id = dt.tag_id " \
@@ -525,7 +551,13 @@ class Doma::Database
 
   private def build_entry(row : EntryRow) : Entry
     id, short_id, path, basename, created_at, last_used_at, joined = row
-    tags = joined ? joined.split('\u001f', remove_empty: true) : [] of String
+    tags = if !joined || joined.empty?
+             [] of String
+           elsif joined.includes?('\u001f')
+             joined.split('\u001f', remove_empty: true).sort!
+           else
+             [joined]
+           end
     Entry.new(id, short_id, path, basename, tags, created_at, last_used_at)
   end
 end

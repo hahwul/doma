@@ -73,6 +73,8 @@ module Doma
           else
             {"print", "print path to stdout"}
           end
+        add = @picking ? "" : " · ^a add"
+        @keys = "↑↓ move · enter #{@enter_hint}#{add} · ^y copy · ? help · esc quit"
       end
 
       # Runs the event loop until the user selects (Enter) or cancels
@@ -241,9 +243,9 @@ module Doma
       private def perform_add(path : String, tags_raw : String)
         raw = path.empty? ? current_dir : path
         abs = Doma::Validator.path!(raw)
-        names = tags_raw.split.reject(&.empty?)
+        names = tags_raw.split
         tags = names.empty? ? [] of String : Doma::Validator.tags!(names)
-        tags = (tags + auto_tags(abs)).uniq
+        tags.concat(auto_tags(abs)).uniq!
         # Path already validated above; skip db.add's redundant re-validation
         # (matches AddCommand).
         @db.add(abs, tags, validate_path: false)
@@ -348,7 +350,8 @@ module Doma
 
       private def draw_path(x : Int32, y : Int32, scored : Query::Scored, base : Termisu::Attribute, selected : Bool, limit : Int32)
         # NFC, like Query.filter, so highlight positions line up.
-        path = Text.sanitize(scored.entry.path.unicode_normalize(:nfc))
+        raw = scored.entry.path
+        path = Text.sanitize(raw.ascii_only? ? raw : raw.unicode_normalize(:nfc))
         positions = scored.positions
         highlight = 0
         col = x
@@ -381,9 +384,7 @@ module Doma
         end
 
         count = "#{@scored.size}/#{@entries.size}"
-        add = @picking ? "" : " · ^a add"
-        keys = "↑↓ move · enter #{@enter_hint}#{add} · ^y copy · ? help · esc quit"
-        line = "#{count}   #{keys}"
+        line = "#{count}   #{@keys}"
         draw_text(2, y, line, fg: Termisu::Color.bright_black, max_x: @width)
       end
 

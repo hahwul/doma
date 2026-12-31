@@ -228,3 +228,23 @@ describe "Entry candidate filtering" do
     end
   end
 end
+
+describe "Tag projection and deadline ordering" do
+  it "keeps paths unique and deadlines ordered in filtered listings and exports" do
+    with_temp_db do |db|
+      future = Time.utc.to_unix + 3600
+      path = "/catalog/a"
+      id = db.add(path, ["z", "a", "f"], validate_path: false, expires_at: future)
+      db.add(path, ["b"], validate_path: false)
+      db.add(path, ["old"], validate_path: false, expires_at: future - 7200)
+      db.directories("f").map(&.tags).should eq([%w[a b f z]])
+      db.directories("old").should be_empty
+      db.tag_expirations(id).keys.should eq(%w[a f z])
+      db.tag_expirations(id, include_past: true).keys.should eq(%w[a f old z])
+      snapshot = Doma::Exporter.build(db, filter: Doma::Exporter::Filter.new(["f"], [] of String))
+      snapshot.entries.map(&.tags).should eq([%w[a b f z]])
+      snapshot.entries.first.expirations.try(&.keys).should eq(%w[a f z])
+      db.find_entry(path).try(&.expirations).try(&.keys).should eq(%w[a f old z])
+    end
+  end
+end

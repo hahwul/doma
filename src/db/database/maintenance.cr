@@ -103,9 +103,9 @@ class Doma::Database
   # Batch exact lookups without changing argument order. A miss makes
   # the CLI fall back to individual alias and short ID resolution.
   def removal_targets(paths : Array(String)) : Array(RemovalTarget)?
-    candidates = [] of RemovalTarget
+    candidates = Array(RemovalTarget).new(paths.size)
     Sql.each_batch(paths) do |batch|
-      by_path = {} of String => RemovalTarget
+      by_path = Hash(String, RemovalTarget).new(initial_capacity: batch.size)
       @db.query_each("SELECT id, path, short_id FROM directories WHERE path IN (#{Sql.placeholders_for(batch.size)})", args: batch) do |row|
         id, path, short_id = row.read(Int64, String, String)
         by_path[path] = RemovalTarget.new(id, path, short_id)
@@ -125,7 +125,7 @@ class Doma::Database
     transaction do |cnn|
       Sql.each_batch(candidates) do |batch|
         ids = batch.map(&.id)
-        current = {} of Int64 => RemovalTarget
+        current = Hash(Int64, RemovalTarget).new(initial_capacity: batch.size)
         cnn.query_each("SELECT id, path, short_id FROM directories WHERE id IN (#{Sql.placeholders_for(ids.size)})", args: ids) do |row|
           id, path, short_id = row.read(Int64, String, String)
           current[id] = RemovalTarget.new(id, path, short_id)
@@ -169,7 +169,11 @@ class Doma::Database
   end
 
   private def delete_selected_tx(cnn, selected)
-    count = remove_ids_tx(cnn, selected.map(&.id))
+    count = 0
+    Sql.each_batch(selected) do |batch|
+      count += delete_batch_tx(cnn, batch.map(&.id))
+    end
+    cleanup_orphans_tx(cnn) if count > 0
     raise ConflictError.new("could not remove every selected directory") unless count == selected.size
   end
 
@@ -187,12 +191,15 @@ class Doma::Database
     removed
   end
 
+  private def delete_batch_tx(cnn, ids)
+    placeholders = Sql.placeholders_for(ids.size)
+    cnn.exec("DELETE FROM directories WHERE id IN (#{placeholders})", args: ids).rows_affected.to_i
+  end
+
   private def remove_ids_tx(cnn : DB::Connection, ids : Array(Int64)) : Int32
     removed = 0
     Sql.each_batch(ids) do |batch|
-      placeholders = Sql.placeholders_for(batch.size)
-      result = cnn.exec("DELETE FROM directories WHERE id IN (#{placeholders})", args: batch)
-      removed += result.rows_affected.to_i
+      removed += delete_batch_tx(cnn, batch)
     end
     cleanup_orphans_tx(cnn) if removed > 0
     removed

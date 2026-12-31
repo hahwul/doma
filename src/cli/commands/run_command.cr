@@ -407,7 +407,7 @@ module Doma::CLI
                     end
                   end
                 else
-                  collected = [] of RunResult
+                  collected = Array(RunResult).new(stop_on_fail ? 0 : targets.size)
                   targets.each do |entry|
                     break if @interrupted
                     # stdin stays closed even sequentially: a captured run
@@ -429,9 +429,11 @@ module Doma::CLI
       # `--fail-fast` truncates `results` to a prefix of `targets`, so
       # zipping by index stays correct — the array just ends early, and
       # the missing directories are the ones that never ran.
+      failures = 0
       JSON.build(STDOUT) do |json|
         json.array do
           results.each_with_index do |result, i|
+            failures += 1 unless result.exit_code.zero?
             next if result.exit_code == NOT_RUN
             {path: targets[i].path, exit_code: result.exit_code, stdout: result.stdout,
              stderr: result.stderr, dry_run: false}.to_json(json)
@@ -439,7 +441,7 @@ module Doma::CLI
         end
       end
       puts
-      results.count { |r| r.exit_code != 0 }
+      failures
     ensure
       spool.try &.close
     end
