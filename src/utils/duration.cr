@@ -69,11 +69,18 @@ module Doma
 
     # `delta` seconds in the compact `Nu` form ("3d", "5m", …).
     def compact(delta : Int64, *, years : Bool = false) : String
+      String.build { |io| write_compact(io, delta, years: years) }
+    end
+
+    def write_compact(io : IO, delta : Int64, *, years : Bool = false) : Nil
       COMPACT_UNITS.each do |(secs, unit)|
         next if unit == "y" && !years
-        return "#{delta // secs}#{unit}" if delta >= secs
+        if delta >= secs
+          io << (delta // secs) << unit
+          return
+        end
       end
-      "#{delta}s"
+      io << delta << 's'
     end
 
     # Render the time between now and `expires_at` in the same compact

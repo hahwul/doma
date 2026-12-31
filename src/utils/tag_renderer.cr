@@ -26,11 +26,13 @@ module Doma
         io << '#' << tag
       end
       return unless expires_at
-      remaining = Doma::Duration.humanize_remaining(expires_at, now || Time.utc.to_unix)
+      cutoff = now || Time.utc.to_unix
       if color
+        remaining = Doma::Duration.humanize_remaining(expires_at, cutoff)
         io << "~#{remaining}".colorize(remaining == "expired" ? :red : :dark_gray)
       else
-        io << '~' << remaining
+        io << '~'
+        expires_at <= cutoff ? io << "expired" : Doma::Duration.write_compact(io, expires_at - cutoff)
       end
     end
   end
