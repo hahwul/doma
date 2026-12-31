@@ -282,3 +282,16 @@ describe "Picker aggregates" do
     end
   end
 end
+
+describe "Removal identity conflicts" do
+  it "rejects stale duplicate identities even across the SQL bind boundary" do
+    with_temp_db do |db|
+      db.add("/identity", %w[a], validate_path: false)
+      id = db.removal_target("/identity") || raise "missing test registration"
+      candidates = Array.new(Doma::Sql::MAX_BINDS, id)
+      candidates << id.copy_with(path: "/moved")
+      db.remove_selected!(candidates, missing_only: false) { raise "unexpected deletion" }.should be_empty
+      db.path_registered?("/identity").should be_true
+    end
+  end
+end

@@ -148,14 +148,10 @@ class Doma::Database
     selected = Array(Entry).new(candidates.size)
     return selected if candidates.empty?
     transaction do |cnn|
-      seen = Set(Int64).new if candidates.size > Sql::MAX_BINDS
-      Sql.each_batch(candidates) do |targets|
-        expected = targets.to_h { |e| {e.id, {e.path, e.short_id}} }
-        batch = expected.keys
-        if ids = seen
-          batch.select! { |id| ids.add?(id) }
-          next if batch.empty?
-        end
+      # A repeated ID may straddle two SQLite batches. Resolve its
+      # final requested identity once, preserving first-seen order.
+      expected = candidates.to_h { |e| {e.id, {e.path, e.short_id}} }
+      Sql.each_batch(expected.keys) do |batch|
         scope = "WHERE d.id IN (#{Sql.placeholders_for(batch.size)})"
         # Preserve argv order across the SQL lookup. Bare trash restore
         # must undo the last argument even when it has the lowest row id.
