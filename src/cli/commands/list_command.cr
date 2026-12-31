@@ -201,6 +201,16 @@ module Doma::CLI
           return if written
         end
 
+        if paths_only && stream && !dynamic && query
+          db.each_directory(tag_in, any_tags: any_tags, sort: by, include_expired: include_expired) do |entry|
+            next unless filter.matches?(entry)
+            STDOUT << entry.path << sep
+            written = true
+          end
+          # An empty result still needs a TTL-aware explanation.
+          return if written
+        end
+
         now = Time.utc.to_unix
         if json_mode && stream
           JSON.build(STDOUT) do |json|
