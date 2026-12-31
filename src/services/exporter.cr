@@ -99,10 +99,7 @@ module Doma
     end
 
     private def order_tags(entry : Snapshot::Entry) : Snapshot::Entry
-      entry.tags.sort! if entry.tags.size > 1
-      if (deadlines = entry.expirations) && deadlines.size > 1
-        entry.expirations = deadlines.keys.sort!.to_h { |name| {name, deadlines[name]} }
-      end
+      entry.expirations = Entry.sort_tags!(entry.tags, entry.expirations)
       entry
     end
 

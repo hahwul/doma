@@ -18,6 +18,16 @@ module Doma
                    @created_at : Int64 = 0_i64, @last_used_at : Int64 = 0_i64, @expirations : Hash(String, Int64)? = nil)
     end
 
+    # Both listings and snapshots group rows by directory. Keep the
+    # expiration map in the same order as the visible tags for JSON.
+    def self.sort_tags!(tags : Array(String), deadlines : Hash(String, Int64)?) : Hash(String, Int64)?
+      tags.sort! if tags.size > 1
+      return deadlines unless deadlines && deadlines.size > 1
+      ordered = Hash(String, Int64).new(initial_capacity: deadlines.size)
+      tags.each { |name| deadlines[name]?.try { |at| ordered[name] = at } }
+      ordered
+    end
+
     def active_at(now : Int64) : Entry
       deadlines = @expirations
       return self unless deadlines && deadlines.any? { |_, at| at <= now }

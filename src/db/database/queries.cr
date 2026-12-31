@@ -250,12 +250,7 @@ class Doma::Database
   # Sort one directory at a time. Adding t.name to ORDER BY makes
   # SQLite sort repeated directory metadata for every association.
   private def sort_tags(entry : Entry) : Entry
-    entry.tags.sort! if entry.tags.size > 1
-    if (deadlines = entry.expirations) && deadlines.size > 1
-      ordered = Hash(String, Int64).new(initial_capacity: deadlines.size)
-      entry.tags.each { |name| deadlines[name]?.try { |at| ordered[name] = at } }
-      entry.expirations = ordered
-    end
+    entry.expirations = Entry.sort_tags!(entry.tags, entry.expirations)
     entry
   end
 
