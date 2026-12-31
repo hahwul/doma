@@ -405,6 +405,10 @@ class Doma::Database
     end
   end
 
+  def path_registered?(path : String) : Bool
+    !@db.query_one?("SELECT 1 FROM directories WHERE path = ?", path, as: Int64).nil?
+  end
+
   def tag_exists?(name : String) : Bool
     !@db.query_one?("SELECT 1 FROM tags WHERE name = ?", name, as: Int64).nil?
   end

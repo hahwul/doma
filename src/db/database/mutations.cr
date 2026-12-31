@@ -175,7 +175,7 @@ class Doma::Database
     raise ValidationError.new("path is empty") if path.empty?
     expanded = Validator.expand_home(path)
     expanded = expanded.rchop('/') unless expanded == "/"
-    return expanded if @db.query_one?("SELECT 1 FROM directories WHERE path = ?", expanded, as: Int64)
+    return expanded if path_registered?(expanded)
     Validator.canonicalize_expanded(expanded)
   end
 
