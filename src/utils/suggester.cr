@@ -19,10 +19,15 @@ module Doma
 
       # A length gap alone can rule out most candidates. Track the
       # lexicographic tie-breaker without sorting or copying the catalog.
+      costs = Slice(Int32).new(length + 1)
       best = nil
       candidates.each do |candidate|
         next if (candidate.size - length).abs > max_distance
-        distance = Levenshtein.distance(input, candidate)
+        distance = if input.ascii_only? && candidate.ascii_only?
+                     bounded_distance(input.to_slice, candidate.to_slice, costs, max_distance)
+                   else
+                     Levenshtein.distance(input, candidate)
+                   end
         next if distance > max_distance
         return candidate if distance.zero?
         prior = best
@@ -31,6 +36,28 @@ module Doma
         max_distance = distance
       end
       best
+    end
+
+    # A path with at most k edits stays inside the diagonal band
+    # |i-j| <= k. Only the previous row is needed, reused across names.
+    private def bounded_distance(a, b, costs, limit)
+      n = a.size
+      m = b.size
+      over = limit + 1
+      (0..Math.min(n, limit)).each { |j| costs[j] = j }
+      (1..m).each do |i|
+        left = Math.max(1, i - limit)
+        right = Math.min(n, i + limit)
+        diag = costs[left - 1]
+        costs[left - 1] = left == 1 ? i : over
+        (left..right).each do |j|
+          above = j == i + limit ? over : costs[j]
+          replace = diag + (a[j - 1] == b[i - 1] ? 0 : 1)
+          costs[j] = Math.min(replace, Math.min(above, costs[j - 1]) + 1)
+          diag = above
+        end
+      end
+      costs[n]
     end
 
     # Convenience wrapper that returns the rendered hint string ready to
