@@ -191,6 +191,7 @@ module Doma::CLI
         {text, columns}
       end
 
+      now = Time.utc.to_unix
       states.each_with_index do |s, i|
         text, columns = shown[i]
         path = color ? text.colorize(:cyan).to_s : text
@@ -199,7 +200,7 @@ module Doma::CLI
         pad = " " * (width - columns)
         STDOUT << path << pad << "  " << status_cell(s, color)
         if s.status.git
-          {branch_cell(s, color), ab_cell(s, color), stash_cell(s, color), age_cell(s, color)}.each do |cell|
+          {branch_cell(s, color), ab_cell(s, color), stash_cell(s, color), age_cell(s, color, now)}.each do |cell|
             STDOUT << "  " << cell unless cell.empty?
           end
         end
@@ -251,8 +252,8 @@ module Doma::CLI
     end
 
     # How long ago HEAD was committed — the "what have I left alone" column.
-    private def age_cell(s : RepoState, color : Bool) : String
-      s.committed_at.try { |at| Doma::TimeFormatter.relative_past(at, color) } || ""
+    private def age_cell(s : RepoState, color : Bool, now : Int64) : String
+      s.committed_at.try { |at| Doma::TimeFormatter.relative_past(at, color, now) } || ""
     end
 
     private def summary_line(states : Array(RepoState), color : Bool) : String

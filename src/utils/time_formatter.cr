@@ -28,11 +28,11 @@ module Doma
     # falls back to `Ny` for readability — the parser doesn't accept
     # `y` but this is display-only. Rendered dim so the absolute
     # timestamp stays the visual anchor.
-    def relative_past(epoch : Int64, color : Bool = false) : String
+    def relative_past(epoch : Int64, color : Bool = false, now : Int64 = Time.utc.to_unix) : String
       # Only a hugely negative (corrupt) epoch can overflow here; it's as
       # far in the past as it gets.
       delta = begin
-        Time.utc.to_unix - epoch
+        now - epoch
       rescue OverflowError
         Int64::MAX
       end
