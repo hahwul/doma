@@ -265,19 +265,28 @@ module Doma
         end
 
         remaining = targets.tally
-        kept = [] of Entry
-        removed = 0
-        each_entry do |entry|
+        # Track matched offsets under the lock, never the unrelated
+        # snapshots. A second pass preserves unknown fields in survivors.
+        offsets = Set(Int64).new
+        kept = false
+        each_entry do |entry, _, offset|
           count = remaining[entry]? || 0
           if count > 0
             remaining[entry] = count - 1
-            removed += 1
+            offsets << offset
           else
-            kept << entry
+            kept = true
           end
         end
-        rewrite!(kept) if removed > 0
-        removed
+        return 0 if offsets.empty?
+        if kept
+          AtomicFile.write(file_path) do |io|
+            each_entry { |_, line, offset| io.puts line unless offsets.includes?(offset) }
+          end
+        else
+          File.delete?(file_path)
+        end
+        offsets.size
       end
     end
 
