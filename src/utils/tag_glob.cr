@@ -19,13 +19,19 @@ module Doma
   module TagGlob
     extend self
 
-    # Compiled-regex memo keyed by the raw glob pattern. A single
+    # Matcher memo keyed by the raw glob pattern. A single
     # `doma run 'work/*' -- …` (or `list -t 'proj/*'`) calls `match?` once
     # per tag per directory, all with the *same* pattern; without this
     # cache each call recompiles an identical regex. Trim between
     # finder edits so even a long selector list compiles once per pass.
     private CACHE_LIMIT = 128
-    @@regex_cache = {} of String => Regex
+    private record Prefix, text : String do
+      def matches?(name : String) : Bool
+        name.starts_with?(text) && !name.byte_index('/', text.bytesize)
+      end
+    end
+
+    @@matchers = {} of String => (Regex | Prefix)
 
     # Comfortably above any real tag glob (`work/**`, `proj-*`, …) but far
     # below the point where a translated pattern's chain of `.*`/`[^/]*`
@@ -50,7 +56,7 @@ module Doma
     # common case stays cheap.
     def match?(pattern : String, name : String) : Bool
       return pattern == name unless pattern?(pattern)
-      to_regex(pattern).matches?(name)
+      matcher(pattern).matches?(name)
     end
 
     # True when `tags` has a match for every include pattern and none for
@@ -65,7 +71,7 @@ module Doma
     private def matches_any?(pattern : String, tags : Array(String)) : Bool
       return false if tags.empty?
       return tags.includes?(pattern) unless pattern?(pattern)
-      regex = to_regex(pattern)
+      regex = matcher(pattern)
       tags.any? { |tag| regex.matches?(tag) }
     end
 
@@ -83,28 +89,32 @@ module Doma
     end
 
     def validate!(pattern : String) : Nil
-      to_regex(pattern) if pattern?(pattern)
+      matcher(pattern) if pattern?(pattern)
     end
 
-    # Memoized compile — see `compile_regex` for the translation. The
+    # Memoized compile — see `compile_matcher` for the translation. The
     # glob → regex mapping is pure, so caching by pattern string is safe.
-    private def to_regex(pattern : String) : Regex
-      @@regex_cache[pattern] ||= compile_regex(pattern)
+    private def matcher(pattern : String) : Regex | Prefix
+      @@matchers[pattern] ||= compile_matcher(pattern)
     end
 
     def trim_cache : Nil
-      @@regex_cache.clear if @@regex_cache.size > CACHE_LIMIT
+      @@matchers.clear if @@matchers.size > CACHE_LIMIT
     end
 
     # Compile a pattern to a Crystal regex. The alternation tries `**`
     # before `*` so it isn't split into two single-`*` tokens; literal
     # runs go through `Regex.escape`. Anchored on both ends — globs are
     # whole-string matches.
-    private def compile_regex(pattern : String) : Regex
+    private def compile_matcher(pattern : String) : Regex | Prefix
       if pattern.size > MAX_PATTERN_LEN
         raise Doma::ValidationError.new(
           "tag pattern is too long (#{pattern.size} chars, max #{MAX_PATTERN_LEN})"
         )
+      end
+      if pattern.ends_with?('*')
+        prefix = pattern.rchop
+        return Prefix.new(prefix) unless pattern?(prefix)
       end
       body = pattern.gsub(/\*\*|[*?]|[^*?]+/) do |m|
         case m
