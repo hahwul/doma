@@ -130,7 +130,7 @@ module Doma
           abs = Doma::Validator.canonicalize(entry.path)
 
           # Validate the entire snapshot entry before writing any part of it.
-          ttls = {} of String => Int64?
+          ttls = Hash(String, Int64?).new(initial_capacity: entry.tags.size)
           entry.tags.each do |raw|
             ttl = entry.expirations.try(&.[raw]?)
             each_tag(raw, entry.path, skipped_messages) do |tag|
