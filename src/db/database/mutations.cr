@@ -73,10 +73,15 @@ class Doma::Database
     return if tags.empty?
     if tags.size == 1
       tag = tags.first
-      cnn.exec("INSERT OR IGNORE INTO tags (name, created_at) VALUES (?, ?)", tag, now)
-      cnn.exec(<<-SQL, directory_id, tag, yield tag)
+      tag_id = cnn.query_one?("SELECT id FROM tags WHERE name = ?", tag, as: Int64)
+      unless tag_id
+        inserted = cnn.exec("INSERT INTO tags (name, created_at) VALUES (?, ?)", tag, now)
+        raise ConflictError.new("could not register tag #{tag}") unless inserted.rows_affected == 1
+        tag_id = inserted.last_insert_id
+      end
+      cnn.exec(<<-SQL, directory_id, tag_id, yield tag)
         INSERT INTO directory_tags (directory_id, tag_id, expires_at)
-        VALUES (?, (SELECT id FROM tags WHERE name = ?), ?)
+        VALUES (?, ?, ?)
         #{conflict}
         SQL
       return
