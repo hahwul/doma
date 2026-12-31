@@ -42,7 +42,8 @@ module Doma
     # The caller normalizes the query once per search.
     def matches_query?(normalized : String) : Bool
       Entry.search_text(path).includes?(normalized) ||
-        Entry.search_text(basename).includes?(normalized) ||
+        # An ASCII basename at a path boundary was already searched.
+        (!(path.ends_with?(basename) && basename.ascii_only?) && Entry.search_text(basename).includes?(normalized)) ||
         tags.any? { |tag| Entry.search_text(tag).includes?(normalized) }
     end
   end
