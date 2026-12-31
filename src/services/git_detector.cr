@@ -63,6 +63,7 @@ module Doma
       # Git recognizes URLs and SCP-style remotes by a colon before the
       # first slash. Otherwise, only absolute local paths are portable.
       return unless url && (url.starts_with?('/') || url.matches?(/\A[^\/:]+:/))
+      return url unless url.includes?('@')
       url.sub(%r{\A(https?://)[^/@]+@}i, "\\1")
         .sub(%r{\A([a-z][a-z0-9+.-]*://[^/@:]+):[^/@]*@}i, "\\1@")
     rescue IO::Error
