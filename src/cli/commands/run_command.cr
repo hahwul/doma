@@ -160,7 +160,7 @@ module Doma::CLI
         no_targets!(db, tags, excludes, any_tags) if matches.empty?
         matches
       end
-      return preview(targets.map(&.path), tags, excludes, any_tags, cmd_args, json_mode) if dry_run
+      return preview(targets, tags, excludes, any_tags, cmd_args, json_mode) if dry_run
 
       cmd = cmd_args.first
       cmd_rest = cmd_args[1..]
@@ -288,13 +288,13 @@ module Doma::CLI
       puts
     end
 
-    private def preview(paths : Array(String), tags : Array(String), excludes : Array(String), any_tags : Set(String), cmd_args : Array(String), json_mode : Bool)
+    private def preview(paths : Array(String) | Array(Entry), tags : Array(String), excludes : Array(String), any_tags : Set(String), cmd_args : Array(String), json_mode : Bool)
       if json_mode
         # Preview rows carry no exit code — nothing ran. `dry_run` is
         # always present (in both modes) so a consumer can tell a
         # preview from a result without inspecting which keys exist.
         JSON.build(STDOUT) do |json|
-          json.array { paths.each { |path| {path: path, dry_run: true}.to_json(json) } }
+          json.array { paths.each { |path| {path: path.is_a?(String) ? path : path.path, dry_run: true}.to_json(json) } }
         end
         puts
         return
@@ -310,7 +310,7 @@ module Doma::CLI
         end
         STDERR.puts Doma::TUI::Text.sanitize("[dry-run] would run `#{Process.quote(cmd_args)}` in #{paths.size} #{noun} tagged #{scope}")
       end
-      paths.each { |path| puts path }
+      paths.each { |path| puts(path.is_a?(String) ? path : path.path) }
     end
 
     # End the way an interrupted program should: by the signal itself, so a
