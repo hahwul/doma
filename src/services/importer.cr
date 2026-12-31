@@ -121,6 +121,7 @@ module Doma
       db.transaction do |cnn|
         db.clear_tx(cnn) if mode == Mode::Replace
 
+        tag_ids = {} of String => Int64
         snapshot.entries.each do |entry|
           # Snapshots only ever hold absolute paths; a blank or relative
           # one would otherwise canonicalize against the importer's cwd.
@@ -141,7 +142,7 @@ module Doma
           # snapshot from another machine may point to an absent path.
           now = Time.utc.to_unix
           directory_id, existed = db.register_directory_tx(cnn, abs, now)
-          db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge) { |tag| ttls[tag] }
+          db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge, tag_ids: tag_ids) { |tag| ttls[tag] }
           existed ? (updated += 1) : (added += 1)
           if (remote = entry.remote.presence) && !clonable.has_key?(abs) && absent?(abs)
             clonable[abs] = remote
