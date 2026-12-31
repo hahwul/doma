@@ -21,7 +21,12 @@ module Doma
     # Both listings and snapshots group rows by directory. Keep the
     # expiration map in the same order as the visible tags for JSON.
     def self.sort_tags!(tags : Array(String), deadlines : Hash(String, Int64)?) : Hash(String, Int64)?
-      tags.sort! if tags.size > 1
+      # Both row readers insert deadlines in tag encounter order.
+      return deadlines if tags.size < 2
+      if deadlines && deadlines.size > 1
+        return deadlines if (1...tags.size).all? { |i| tags[i - 1] <= tags[i] }
+      end
+      tags.sort!
       return deadlines unless deadlines && deadlines.size > 1
       ordered = Hash(String, Int64).new(initial_capacity: deadlines.size)
       tags.each { |name| deadlines[name]?.try { |at| ordered[name] = at } }
