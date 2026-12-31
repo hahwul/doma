@@ -436,7 +436,7 @@ module Doma::CLI
       # --query that eliminated every candidate.
       term = pick_query.try { |query| Doma::TUI::Query::Substring.new(query) }
       candidates = matched = false
-      db.each_directory(filter.includes, any_tags: filter.any_tags, sort: by, include_expired: include_expired) do |entry|
+      db.each_search_row(filter.includes, by, include_expired, filter.any_tags) do |entry|
         next unless filter.matches?(entry)
         candidates = true
         next if term && !term.matches?(entry)
