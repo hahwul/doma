@@ -348,8 +348,11 @@ class Doma::Database
   # Completion needs active names, not counts. Stop at the first live
   # association for each tag and walk the name index in output order.
   private ACTIVE_TAG = <<-SQL
-    EXISTS (SELECT 1 FROM directory_tags dt
-            WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+    CASE WHEN #{HAS_EXPIRED} THEN
+      EXISTS (SELECT 1 FROM directory_tags dt WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+    ELSE
+      EXISTS (SELECT 1 FROM directory_tags dt WHERE dt.tag_id = t.id)
+    END
     SQL
 
   def each_active_tag_name(&)
