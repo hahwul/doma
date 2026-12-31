@@ -262,7 +262,7 @@ class Doma::Database
   # A single SQLite statement gives export a consistent view of tags
   # and deadlines even when another shell re-tags a directory mid-read.
   # Filter on the join so untagged and fully expired paths survive.
-  def each_snapshot_row(tag : TagSelector? = nil, &)
+  def each_snapshot_row(tag : TagSelector? = nil, *, ordered_tags : Bool = true, &)
     # Use the tag index to narrow candidates before decoding every path.
     # The join below applies one cutoff to all tags, including this one.
     scope, args = directory_scope(tag, true, nil)
@@ -277,7 +277,7 @@ class Doma::Database
         AND (dt.expires_at IS NULL OR dt.expires_at > ?)
       LEFT JOIN tags t ON t.id = dt.tag_id
       #{scope}
-      ORDER BY d.path, t.name
+      ORDER BY d.path#{ordered_tags ? ", t.name" : ""}
       SQL
       id, tag, expiry = row.read(Int64, String?, Int64?)
       if id != previous_id
