@@ -14,6 +14,7 @@ module Doma
       end
 
       def char_width(c : Char) : Int32
+        return 1 if 32 <= c.ord <= 126
         Termisu::UnicodeWidth.codepoint_width(c.ord).to_i
       end
 
