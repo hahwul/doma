@@ -52,7 +52,7 @@ module Doma::CLI
         # clear error. A name already stored is exempt: older versions
         # accepted names today's creation rules reject (`work/`), and rm
         # must still be able to drop them.
-        cleaned_tags = tags.uniq.map do |tag|
+        cleaned_tags = tags.uniq!.map! do |tag|
           Doma::Validator.tag!(tag)
         rescue ex : Doma::ValidationError
           raise ex unless db.tag_exists?(tag)
@@ -138,8 +138,8 @@ module Doma::CLI
     # paths. Fall back before writing for aliases, duplicate paths, misses
     # and short IDs whose resolution can depend on an earlier deletion.
     private def remove_batch(db : Database, paths : Array(String), hard : Bool)
-      return if paths.size < 2 || paths.uniq.size != paths.size
-      return unless paths.all?(&.starts_with?('/'))
+      return if paths.size < 2 || !paths.all?(&.starts_with?('/'))
+      return if paths.to_set.size != paths.size
       candidates = db.removal_targets(paths)
       return unless candidates
       removed = hard ? db.remove_permanently!(candidates, missing_only: false) : Trash.remove!(db, candidates)
