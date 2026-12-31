@@ -131,7 +131,11 @@ module Doma::CLI
             short_id_redirect_hint(db, path)
             abs = Doma::Validator.path!(path)
             user_tags = validated ||= Doma::Validator.tags!(raw_tags)
-            derived = derive_tags(abs, use_basename, use_git, git_explicit, use_project) - user_tags
+            derived = if use_basename || use_git || use_project
+                        derive_tags(abs, use_basename, use_git, git_explicit, use_project) - user_tags
+                      else
+                        [] of String
+                      end
             Registration.new(abs, user_tags, derived)
           rescue ex : Doma::ValidationError
             ex
