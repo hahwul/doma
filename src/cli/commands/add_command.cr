@@ -196,7 +196,7 @@ module Doma::CLI
         end
         if json_mode
           JSON.build(STDOUT) do |json|
-            json.array { results.each { |row| row.write(json, dry_run, expires_at) } }
+            json.array { results.each(&.write(json, dry_run, expires_at)) }
           end
           puts
         end

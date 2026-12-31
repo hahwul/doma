@@ -141,7 +141,7 @@ module Doma::CLI
       flat = root.leaves
       sorted_groups = root.children.try(&.keys.sort!) || [] of String
       sorted_groups.each_with_index do |prefix, idx|
-        node = root.children.not_nil![prefix]
+        node = root.child(prefix)
         header = color ? "#{prefix}/".colorize(:cyan).bold.to_s : "#{prefix}/"
         puts "#{header}\t#{node.total_count}"
         render_subtree(node, "  ", color)
@@ -168,7 +168,7 @@ module Doma::CLI
         idx += 1
         last = idx == total_siblings
         connector = last ? "└─" : "├─"
-        child = node.children.not_nil![key]
+        child = node.child(key)
         header = color ? "#{key}/".colorize(:cyan).to_s : "#{key}/"
         puts "#{indent}#{connector} #{header}\t#{child.total_count}"
         render_subtree(child, indent + (last ? "   " : "│  "), color)

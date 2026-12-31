@@ -194,7 +194,7 @@ module Doma::CLI
       # actually become unrecoverable — a quiet purge here is a UX
       # footgun. Non-interactive calls without prior consent must fail.
       noun = pending == 1 ? "entry" : "entries"
-      unless confirm?("Purge #{pending} trash #{noun}#{scope_phrase}? This cannot be undone.")
+      unless confirm?("Purge #{pending} trash #{noun}#{scope_phrase}? This cannot be undone.") && targets
         if json_mode
           puts %({"aborted":true,"pending":#{pending}})
         else
@@ -205,7 +205,7 @@ module Doma::CLI
 
       # Purge exactly what the prompt counted: an `rm` in another shell
       # while the prompt waits must stay recoverable.
-      Doma::Trash.empty!(only: targets.not_nil!)
+      Doma::Trash.empty!(only: targets)
     end
 
     private def reject_stray!(stray : Array(String))

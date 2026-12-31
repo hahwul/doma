@@ -79,11 +79,11 @@ module Doma
         end
 
         def unsafe_fetch(index : Int) : Scored
-          if scores = @scores
+          if (scores = @scores) && (patterns = @patterns)
             rank = scores.unsafe_fetch(index)
             entry = @entries[rank.index]
             positions = [] of Int32
-            Query.score_path(entry.path, @patterns.not_nil!, positions)
+            Query.score_path(entry.path, patterns, positions)
             Scored.new(entry, rank.score, positions)
           else
             index = @indices.try(&.unsafe_fetch(index)) || index
