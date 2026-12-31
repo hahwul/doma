@@ -170,8 +170,11 @@ module Doma
     end
 
     private def self.column_exists?(cnn : DB::Connection, table : String, column : String) : Bool
-      cnn.query_all("PRAGMA table_info(#{table})", as: {Int32, String, String, Int32, String?, Int32})
-        .any? { |row| row[1] == column }
+      cnn.query_each("PRAGMA table_info(#{table})") do |row|
+        row.read(Int32)
+        return true if row.read(String) == column
+      end
+      false
     end
   end
 end
