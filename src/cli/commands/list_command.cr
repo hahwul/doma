@@ -444,7 +444,8 @@ module Doma::CLI
       pick_miss!(db, tags, excludes, any_tags, query) if entries.empty?
 
       if pick_query
-        entries = Doma::TUI::Query.contains(entries, pick_query)
+        term = Doma::TUI::Query::Substring.new(pick_query)
+        entries.select! { |entry| term.matches?(entry) }
         raise Doma::NotFoundError.new("no directories match '#{pick_query}'") if entries.empty?
       end
 
