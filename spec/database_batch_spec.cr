@@ -248,3 +248,22 @@ describe "Tag projection and deadline ordering" do
     end
   end
 end
+
+describe "Recent listing projection" do
+  it "pairs signed deadlines and sorted punctuation tags without losing expired or empty paths" do
+    with_temp_db do |db|
+      db.add("/compact/a", ["work:core", "C++"], validate_path: false, expires_at: -1_i64)
+      db.add("/compact/a", ["z"], validate_path: false, expires_at: Int64::MAX)
+      db.add("/compact/b", [] of String, validate_path: false)
+      db.add("/compact/c", ["gone"], validate_path: false, expires_at: 1_i64)
+      [nil, 2_i64].each do |cutoff|
+        rows = [] of Doma::Entry
+        db.each_listing(sort: Doma::Database::SortBy::Recent, active_at: cutoff) { |row| rows << row }
+        rows.map(&.path).should eq(%w[/compact/a /compact/b /compact/c])
+        rows.first.tags.should eq(cutoff ? ["z"] : %w[C++ work:core z])
+        rows.first.expirations.try(&.["z"]).should eq(Int64::MAX)
+        rows.last.tags.should eq(cutoff ? [] of String : ["gone"])
+      end
+    end
+  end
+end

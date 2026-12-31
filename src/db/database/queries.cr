@@ -213,7 +213,43 @@ class Doma::Database
     if active_at && args.size == Sql::MAX_BINDS
       return each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry.active_at(active_at) }
     end
+    if sort.recent?
+      return each_compact_listing(scope, args, sort, active_at) { |entry| yield entry }
+    end
     each_tagged_entry(@db, scope, args, order_clause(sort), active_at) { |entry| yield entry }
+  end
+
+  # Keep repeated directory columns out of the SQLite sorter. Like
+  # TAGS_GROUP_CONCAT_ACTIVE, use separators outside the tag alphabet.
+  # The optional record separator introduces the signed epoch.
+  private def each_compact_listing(scope, args, sort, active_at, &)
+    expiry = active_at ? " AND (dt.expires_at IS NULL OR dt.expires_at > ?)" : ""
+    bindings = active_at ? [active_at] + args : args
+    @db.query_each(<<-SQL, args: bindings) do |row|
+      SELECT #{ENTRY_COLUMNS}, (
+        SELECT GROUP_CONCAT(CASE WHEN dt.expires_at IS NULL THEN t.name
+          ELSE t.name || X'1e' || dt.expires_at END, X'1f')
+        FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id
+        WHERE dt.directory_id = d.id#{expiry}
+      )
+      FROM directories d #{scope} #{order_clause(sort)}
+      SQL
+      id, short_id, path, base, created, used, joined = row.read(*ENTRY_ROW)
+      tags = [] of String
+      deadlines = nil
+      if joined
+        joined.split('\u001f') do |item|
+          if split = item.byte_index('\u001e')
+            name = item.byte_slice(0, split)
+            (deadlines ||= {} of String => Int64)[name] = item.byte_slice(split + 1..).to_i64
+            tags << name
+          else
+            tags << item
+          end
+        end
+      end
+      yield Entry.new(id, short_id, path, base, tags, created, used, Entry.sort_tags!(tags, deadlines))
+    end
   end
 
   # Read the directory columns just once per group. The two LEFT JOINs
