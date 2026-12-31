@@ -122,6 +122,7 @@ module Doma
         db.clear_tx(cnn) if mode == Mode::Replace
 
         tag_ids = {} of String => Int64
+        ttls = {} of String => Int64?
         snapshot.entries.each do |entry|
           # Snapshots only ever hold absolute paths; a blank or relative
           # one would otherwise canonicalize against the importer's cwd.
@@ -131,7 +132,7 @@ module Doma
           abs = Doma::Validator.canonicalize(entry.path)
 
           # Validate the entire snapshot entry before writing any part of it.
-          ttls = Hash(String, Int64?).new(initial_capacity: entry.tags.size)
+          ttls.clear
           entry.tags.each do |raw|
             ttl = entry.expirations.try(&.[raw]?)
             each_tag(raw, entry.path, skipped_messages) do |tag|
