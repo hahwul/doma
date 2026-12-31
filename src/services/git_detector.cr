@@ -178,12 +178,16 @@ module Doma
 
     # Map raw hostnames to short, friendly labels. Unknown hosts pass through
     # unchanged so users on self-hosted Forgejo/Gitea/etc still get a tag.
+    private HOSTS = {
+      "github.com" => "github", "gitlab.com" => "gitlab",
+      "bitbucket.org" => "bitbucket", "codeberg.org" => "codeberg",
+    }
+    private SUFFIXES = HOSTS.map { |domain, label| {".#{domain}", label} }
+
     private def host_label(host : String) : String
       h = host.downcase
-      # Exact host or subdomain — a substring check mislabels enterprise
-      # hosts like `github.company.com`.
-      known = {"github.com" => "github", "gitlab.com" => "gitlab", "bitbucket.org" => "bitbucket", "codeberg.org" => "codeberg"}
-      known.each { |domain, label| return label if h == domain || h.ends_with?(".#{domain}") }
+      HOSTS[h]?.try { |label| return label }
+      SUFFIXES.each { |suffix, label| return label if h.ends_with?(suffix) }
       h
     end
   end
