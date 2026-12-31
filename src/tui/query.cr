@@ -180,7 +180,14 @@ module Doma
           return unless score
           total += score
         end
-        positions.sort!.uniq! if patterns.size > 1
+        if patterns.size > 1
+          previous = -1
+          positions.sort!.reject! do |index|
+            duplicate = previous == index
+            previous = index
+            duplicate
+          end
+        end
         total
       end
 
