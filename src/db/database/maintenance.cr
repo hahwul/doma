@@ -120,7 +120,7 @@ class Doma::Database
   # trash, but can skip all tag and deadline reads. Keep the original
   # order and only retain a batch of current identities at a time.
   def remove_permanently!(candidates : Array(RemovalTarget), *, missing_only : Bool) : Array(RemovalTarget)
-    selected = [] of RemovalTarget
+    selected = Array(RemovalTarget).new(candidates.size)
     return selected if candidates.empty?
     transaction do |cnn|
       Sql.each_batch(candidates) do |batch|
@@ -145,7 +145,7 @@ class Doma::Database
   # the id, and replacing a registration can reuse its path. Neither is the
   # row the caller selected. Never wait for the trash lock inside this block.
   def remove_selected!(candidates : Array(Entry) | Array(RemovalTarget), *, missing_only : Bool, &) : Array(Entry)
-    selected = [] of Entry
+    selected = Array(Entry).new(candidates.size)
     return selected if candidates.empty?
     transaction do |cnn|
       seen = Set(Int64).new if candidates.size > Sql::MAX_BINDS
