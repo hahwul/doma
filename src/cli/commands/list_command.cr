@@ -170,10 +170,14 @@ module Doma::CLI
             first = nil
             count = 0
             first_only = mode.first? && Doma::Logger.quiet?
-            each_pick_path(db, filter, pick_query, by, include_expired, first_only) do |path|
-              first ||= path
-              count += 1
-              break if first_only
+            if !first_only && !query && !pick_query && tag_in.empty? && tag_ex.empty? && any_tags.empty?
+              first, count = db.first_and_count(by)
+            else
+              each_pick_path(db, filter, pick_query, by, include_expired, first_only) do |path|
+                first ||= path
+                count += 1
+                break if first_only
+              end
             end
             if chosen = first
               return emit_noninteractive(db, chosen, count, tags, mode.first?)
@@ -482,7 +486,7 @@ module Doma::CLI
       )
     end
 
-    private def emit_noninteractive(db : Doma::Database, path : String, count : Int32, tags : Array(String), allow_first : Bool)
+    private def emit_noninteractive(db : Doma::Database, path : String, count : Int, tags : Array(String), allow_first : Bool)
       if count > 1 && !allow_first
         raise Doma::Error.new(
           "ambiguous --pick (#{pick_context(tags)} matches #{count} directories) " \

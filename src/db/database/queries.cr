@@ -89,6 +89,14 @@ class Doma::Database
     {scope, args}
   end
 
+  # Keep the count and the winning path in the same SQLite snapshot.
+  def first_and_count(sort : SortBy)
+    @db.query_one(<<-SQL, as: {String?, Int64})
+      SELECT (SELECT d.path FROM directories d #{order_clause(sort)} LIMIT 1),
+             (SELECT COUNT(*) FROM directories)
+      SQL
+  end
+
   # A single exact tag cannot duplicate paths. Join it directly to
   # avoid building a temporary ID set for this common pipeline.
   def each_path(tag : String?, sort : SortBy, include_expired : Bool, *, first_only : Bool = false, &)
