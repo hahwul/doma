@@ -107,7 +107,7 @@ module Doma
     private def read_git(path : String, args : Array(String), &)
       result = Process.run(
         "git",
-        args: ["--no-optional-locks", "-c", "core.fsmonitor=", "-C", path] + args,
+        args: ["--no-optional-locks", "-c", "core.fsmonitor=", "-C", path].concat(args),
         output: Process::Redirect::Pipe,
         error: Process::Redirect::Close,
         input: Process::Redirect::Close,
