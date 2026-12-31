@@ -171,7 +171,8 @@ module Doma::CLI
       # tally, and leave the rest in @failed for `doma run @failed` to
       # resume — even when the child handles the signal itself and lives
       # on: a Ctrl-C always ends the sweep. A second one quits outright.
-      @not_passed = targets.to_set(&.path)
+      @not_passed = Set(String).new(targets.size)
+      targets.each { |target| @not_passed << target.path }
       # Not `Process.on_terminate`: that also catches TERM and HUP, which
       # should keep killing doma outright.
       # ameba:disable Lint/SignalTrap
