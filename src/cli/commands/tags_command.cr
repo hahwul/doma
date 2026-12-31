@@ -85,7 +85,7 @@ module Doma::CLI
           elsif root = tree
             root.add(tag)
           else
-            puts "#{tag.name}\t#{tag.count}"
+            STDOUT << tag.name << '\t' << tag.count << '\n'
           end
         end
         unless any
@@ -146,7 +146,7 @@ module Doma::CLI
       end
 
       puts "" unless root.children.empty? || flat.empty?
-      flat.each { |t| puts "#{t.name}\t#{t.count}" }
+      flat.each { |t| STDOUT << t.name << '\t' << t.count << '\n' }
     end
 
     private def render_subtree(node : TreeNode, indent : String, color : Bool)
