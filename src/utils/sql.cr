@@ -20,7 +20,7 @@ module Doma
       if values.size <= size
         yield values
       else
-        values.each_slice(size) { |batch| yield batch }
+        0.step(to: values.size - 1, by: size) { |offset| yield values[offset, size] }
       end
     end
 
