@@ -150,3 +150,25 @@ describe "Bounded sweep storage" do
     Fiber.yield
   end
 end
+
+describe Doma::Parallel do
+  it "drains serial maps on error and reports the earliest failure" do
+    seen = [] of Int32
+    expect_raises(Exception, "failure 1") do
+      Doma::Parallel.map([1, 2, 3], 1) do |i|
+        seen << i
+        raise "failure #{i}" if i.odd?
+        i
+      end
+    end
+    seen.should eq([1, 2, 3])
+  end
+
+  it "stops serial completion work when the consumer breaks" do
+    seen = [] of Int32
+    Doma::Parallel.each_completed([1, 2, 3], 1, ->(i : Int32) { seen << i; i }) do |_, _|
+      break
+    end
+    seen.should eq([1])
+  end
+end
