@@ -109,7 +109,7 @@ module Doma::CLI
         end.uniq!
       end
 
-      ttl_label = expires_at.try { |e| "expires #{Doma::TimeFormatter.absolute(e)}" }
+      ttl_label = expires_at.try { |e| "expires #{Doma::TimeFormatter.absolute(e)}" } unless json_mode || Doma::Logger.quiet?
 
       # `auto_git == true` only when the user passed `--git-tag` explicitly;
       # config-driven on stays nil → !!auto_git just collapses to a Bool.
