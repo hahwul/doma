@@ -77,6 +77,7 @@ module Doma
           last_index = -1
           previous = '\0'
 
+          byte_offset = 0
           target.each_char_with_index do |char, index|
             if (char.ascii? ? char.downcase(:ascii) : char.downcase) == wanted
               total += MATCH
@@ -88,7 +89,7 @@ module Doma
                 total += CONSECUTIVE if gap == 0
                 gap_total += gap
               else
-                first_offset = index
+                first_offset = byte_offset
                 total += index == 0 ? START : -LEAD_GAP
               end
 
@@ -98,6 +99,7 @@ module Doma
               break if matched == @chars.size
               wanted = @chars[matched]
             end
+            byte_offset += char.bytesize if matched.zero?
             previous = char
           end
           return unless matched == @chars.size
@@ -105,8 +107,7 @@ module Doma
           total -= Math.min(gap_total * GAP_PENALTY, GAP_CAP)
           # Greedy matches are strictly increasing, so only the first matters.
           if @basename_bonus
-            offset = target.ascii_only? ? first_offset : target.char_index_to_byte_index(first_offset).not_nil!
-            total += BASENAME unless target.byte_index('/', offset)
+            total += BASENAME unless target.byte_index('/', first_offset)
           end
           total
         end
