@@ -39,7 +39,9 @@ module Doma
       # only matching indices and wrap rows as they become visible.
       struct Results
         include Indexable(Scored)
-        @scores : Array(Scored)?
+        private record Rank, index : Int32, score : Int32
+        @scores : Array(Rank)?
+        @patterns : Array(Fuzzy::Pattern)?
         @indices : Array(Int32)?
 
         def initialize(@entries : Array(Entry), query : String)
@@ -51,7 +53,20 @@ module Doma
             Query.each_candidate(@entries, parsed) { |_, i| indices << i }
             @indices = indices
           else
-            @scores = Query.filter(@entries, parsed)
+            patterns = Query.patterns_for(parsed)
+            @patterns = patterns
+            ranks = [] of Rank
+            scratch = [] of Int32
+            needs_sort = false
+            Query.each_candidate(@entries, parsed) do |entry, index|
+              scratch.clear
+              if score = Query.score_path(entry.path, patterns, scratch)
+                needs_sort = true if !ranks.empty? && score > ranks.last.score
+                ranks << Rank.new(index, score)
+              end
+            end
+            ranks.sort! { |a, b| b.score <=> a.score } if needs_sort
+            @scores = ranks
           end
         end
 
@@ -61,7 +76,11 @@ module Doma
 
         def unsafe_fetch(index : Int) : Scored
           if scores = @scores
-            scores.unsafe_fetch(index)
+            rank = scores.unsafe_fetch(index)
+            entry = @entries[rank.index]
+            positions = [] of Int32
+            Query.score_path(entry.path, @patterns.not_nil!, positions)
+            Scored.new(entry, rank.score, positions)
           else
             index = @indices.try(&.unsafe_fetch(index)) || index
             Scored.new(@entries.unsafe_fetch(index), 0, [] of Int32)
@@ -93,11 +112,15 @@ module Doma
         Parsed.new(tag_includes, tag_excludes, id_prefixes, terms)
       end
 
+      def patterns_for(parsed : Parsed)
+        parsed.terms.map { |term| Fuzzy::Pattern.new(term.text, basename_bonus: !term.path_only) }
+      end
+
       # Filters `entries` by the parsed gates and fuzzy terms, returning the
       # survivors sorted by score (desc) with a *stable* tiebreak on the input
       # order — so an empty query preserves the caller's ordering (recency).
       def filter(entries : Array(Entry), parsed : Parsed) : Array(Scored)
-        patterns = parsed.terms.map { |term| Fuzzy::Pattern.new(term.text, basename_bonus: !term.path_only) }
+        patterns = patterns_for(parsed)
         if patterns.empty? && !parsed.gated?
           return entries.map { |entry| Scored.new(entry, 0, [] of Int32) }
         end
@@ -186,7 +209,7 @@ module Doma
         end
       end
 
-      private def score_path(path : String, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)) : Int32?
+      def score_path(path : String, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)) : Int32?
         # Match the same NFC path the TUI draws, including on macOS.
         path = path.unicode_normalize(:nfc) unless path.ascii_only?
         total = 0
