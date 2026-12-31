@@ -178,8 +178,7 @@ module Doma
       conflicts = 0
       stash = 0
 
-      output.each_line do |raw|
-        line = raw.chomp
+      output.each_line do |line|
         next if line.empty?
 
         if line.starts_with?('#')

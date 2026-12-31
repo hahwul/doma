@@ -209,12 +209,13 @@ describe "Git selector probes" do
     with_rs_home do |home|
       repo = rs_repo(File.join(home, "repo"))
       rs_git(repo, "branch", "-M", "main")
-      File.write(File.join(repo, "new.txt"), "dirty")
+      Dir.mkdir(File.join(repo, "nested"))
+      File.write(File.join(repo, "nested", "new.txt"), "dirty")
       rs(["add", repo, "-t", "x"], home)[:status].success?.should be_true
       [
         { %w[list --branch main --json], "no" },
         { %w[run x -x @behind --dry-run --json -- true], "no" },
-        { %w[list --branch main -x @dirty --json], "all" },
+        { %w[list --branch main -x @dirty --json], "normal" },
         { %w[status --branch main --json], "all" },
       ].each_with_index do |(args, untracked), i|
         trace = File.join(home, "trace-#{i}")
@@ -223,7 +224,9 @@ describe "Git selector probes" do
         Process.run(FIX_RS_BIN, args, env: env, output: output).success?.should be_true
         expected = args.includes?("@dirty") ? [] of String : [repo]
         JSON.parse(output.to_s).as_a.map(&.["path"].as_s).should eq(expected)
-        File.read(trace).should contain("--untracked-files=#{untracked}")
+        events = File.read(trace)
+        events.should contain("--untracked-files=#{untracked}")
+        events.includes?("--no-ahead-behind").should eq(args.first == "list")
       end
     end
   end
