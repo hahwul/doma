@@ -6,9 +6,20 @@ module Doma
   module Validator
     extend self
 
-    TAG_PATTERN  = /\A[A-Za-z0-9][A-Za-z0-9_.\-+:\/]{0,63}\z/
     MAX_TAG_LEN  =   64
     MAX_PATH_LEN = 4096
+
+    private def alphanumeric?(c : UInt8) : Bool
+      48 <= c <= 57 || 65 <= c <= 90 || 97 <= c <= 122
+    end
+
+    private def tag_byte?(c : UInt8) : Bool
+      alphanumeric?(c) || "_.-+:/".byte_index(c) != nil
+    end
+
+    private def valid_spelling?(tag : String) : Bool
+      0 < tag.bytesize <= MAX_TAG_LEN && alphanumeric?(tag.byte_at(0)) && tag.each_byte.all? { |c| tag_byte?(c) }
+    end
 
     # Returns the canonicalized tag or raises ValidationError.
     def tag!(raw : String) : String
@@ -20,7 +31,7 @@ module Doma
       if cleaned.bytesize > MAX_TAG_LEN
         raise ValidationError.new("tag '#{cleaned}' exceeds #{MAX_TAG_LEN} bytes")
       end
-      unless cleaned.matches?(TAG_PATTERN)
+      unless valid_spelling?(cleaned)
         raise ValidationError.new(
           "tag '#{cleaned}' is invalid (allowed: A-Z a-z 0-9 . _ - + : / starting alphanumeric)"
         )
@@ -80,7 +91,7 @@ module Doma
     def sanitize_tag(raw : String) : String?
       return if raw.empty?
       # A valid basename needs no substitutions or truncation.
-      return raw if raw.matches?(TAG_PATTERN) && !raw.ends_with?('/') && !raw.includes?("//")
+      return raw if valid_spelling?(raw) && !raw.ends_with?('/') && !raw.includes?("//")
       cleaned = raw.gsub(/[^A-Za-z0-9_.\-+:\/]/, "")
       cleaned = cleaned.lstrip("._-+:/")
       # Collapse doubled slashes so a derived name never yields an empty
