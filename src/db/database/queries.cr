@@ -39,12 +39,12 @@ class Doma::Database
   end
 
   # Search and noninteractive selection never display IDs or dates.
-  def each_search_row(selector, sort, include_expired, any_tags, &)
+  def each_search_row(selector, sort, include_expired, any_tags, *, order_tags = true, &)
     tag_select = include_expired ? TAGS_GROUP_CONCAT_ALL : TAGS_GROUP_CONCAT_ACTIVE
     scope, args = directory_scope(selector, include_expired, nil, any_tags)
     @db.query_each("SELECT d.path, d.basename, #{tag_select} FROM directories d #{scope} #{order_clause(sort)}", args: args) do |row|
       path, base, joined = row.read(String, String, String?)
-      yield build_entry({0_i64, "", path, base, 0_i64, 0_i64, joined})
+      yield build_entry({0_i64, "", path, base, 0_i64, 0_i64, joined}, order_tags)
     end
   end
 
@@ -663,12 +663,13 @@ class Doma::Database
     end
   end
 
-  private def build_entry(row : EntryRow) : Entry
+  private def build_entry(row : EntryRow, order_tags = true) : Entry
     id, short_id, path, basename, created_at, last_used_at, joined = row
     tags = if !joined || joined.empty?
              [] of String
            elsif joined.includes?('\u001f')
-             joined.split('\u001f', remove_empty: true).sort!
+             names = joined.split('\u001f', remove_empty: true)
+             order_tags ? names.sort! : names
            else
              [joined]
            end

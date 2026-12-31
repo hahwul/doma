@@ -212,7 +212,7 @@ module Doma::CLI
         end
 
         if paths_only && stream && !dynamic && query
-          db.each_search_row(tag_in, by, include_expired, any_tags) do |entry|
+          db.each_search_row(tag_in, by, include_expired, any_tags, order_tags: false) do |entry|
             next unless filter.matches?(entry)
             STDOUT << entry.path << sep
             written = true
@@ -436,7 +436,7 @@ module Doma::CLI
       # --query that eliminated every candidate.
       term = pick_query.try { |query| Doma::TUI::Query::Substring.new(query) }
       candidates = matched = false
-      db.each_search_row(filter.includes, by, include_expired, filter.any_tags) do |entry|
+      db.each_search_row(filter.includes, by, include_expired, filter.any_tags, order_tags: !!pick_query.try(&.includes?(' '))) do |entry|
         next unless filter.matches?(entry)
         candidates = true
         next if term && !term.matches?(entry)
