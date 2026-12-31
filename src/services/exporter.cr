@@ -73,7 +73,7 @@ module Doma
       each_snapshot_entry(db, filter.try(&.includes)) do |entry|
         next if filter && !filter.matches?(entry)
         matched = true
-        yield entry
+        yield order_tags(entry)
       end
       if filter && !matched
         raise NotFoundError.new("no directories match the export filters")
@@ -85,7 +85,7 @@ module Doma
       db.each_snapshot_row(includes, ordered_tags: false) do |(path, basename, tag, expires_at)|
         entry = current
         unless entry && entry.path == path
-          yield order_tags(entry) if entry
+          yield entry if entry
           entry = Snapshot::Entry.new(path, [] of String, basename)
           current = entry
         end
@@ -95,7 +95,7 @@ module Doma
           (entry.expirations ||= {} of String => Int64)[tag] = expires_at
         end
       end
-      current.try { |entry| yield order_tags(entry) }
+      current.try { |entry| yield entry }
     end
 
     private def order_tags(entry : Snapshot::Entry) : Snapshot::Entry
