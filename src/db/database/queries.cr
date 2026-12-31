@@ -400,7 +400,7 @@ class Doma::Database
     # A repeated id must count only once, even across batch boundaries.
     now = Time.utc.to_unix
     count = 0_i64
-    Sql.each_batch(ids.uniq, fixed: 1) do |batch|
+    Sql.each_batch(ids.size < Sql::MAX_BINDS ? ids : ids.uniq, fixed: 1) do |batch|
       count += @db.scalar(
         "SELECT COUNT(*) FROM directory_tags WHERE expires_at <= ? " \
         "AND directory_id IN (#{Sql.placeholders_for(batch.size)})",
@@ -456,7 +456,7 @@ class Doma::Database
   def tag_expirations_bulk(ids : Array(Int64), *, include_past : Bool = false) : Hash(Int64, Hash(String, Int64))
     result = {} of Int64 => Hash(String, Int64)
     cutoff = include_past ? nil : Time.utc.to_unix
-    Sql.each_batch(ids.uniq, fixed: 1) do |batch|
+    Sql.each_batch(ids.size < Sql::MAX_BINDS ? ids : ids.uniq, fixed: 1) do |batch|
       @db.query_each(
         "SELECT dt.directory_id, t.name, dt.expires_at FROM directory_tags dt " \
         "INNER JOIN tags t ON t.id = dt.tag_id " \
