@@ -246,7 +246,7 @@ module Doma::CLI
     private def unchanged?(prev : Doma::Entry?, user_tags, derived, expires_at) : Bool
       return false unless prev
       return false if user_tags.size + derived.size > prev.tags.size
-      prev_tags = prev.tags.size <= 8 ? prev.tags : prev.tags.to_set
+      prev_tags = prev.tags.size <= 8 || user_tags.size + derived.size <= 2 ? prev.tags : prev.tags.to_set
       prev_exp = prev.expirations
       user_tags.all? { |t| prev_tags.includes?(t) && prev_exp.try(&.[t]?) == expires_at } &&
         derived.all? { |t| prev_tags.includes?(t) && !prev_exp.try(&.has_key?(t)) }
