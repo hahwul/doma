@@ -162,14 +162,15 @@ module Doma::CLI
           hint: "#{branch ? "--branch" : selectors.first} shells out to git; install it or put it on your PATH")
       end
       dirty = selectors.includes?("@dirty")
+      divergence = selectors.includes?("@ahead") || selectors.includes?("@behind")
       hits = Array(Bool).new(entries.size, false)
       Doma::Parallel.each_index(entries.size, jobs || Doma::Parallel.default_jobs) do |i|
         entry = entries[i]
-        status = Doma::GitStatus.probe_selector(entry.path, dirty: dirty) if branch
+        status = Doma::GitStatus.probe_selector(entry.path, dirty: dirty, divergence: divergence) if branch
         next if status && status.branch != branch
         hits[i] = selectors.all? do |name|
           member = if predicate = STATUS_SETS[name]?
-                     status ||= Doma::GitStatus.probe_selector(entry.path, dirty: dirty)
+                     status ||= Doma::GitStatus.probe_selector(entry.path, dirty: dirty, divergence: divergence)
                      predicate.call(status)
                    else
                      (Doma::GitStatus.commits_since_tag(entry.path) || 0) > 0
