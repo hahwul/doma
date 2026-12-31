@@ -49,10 +49,12 @@ module Doma
         Math.min(preferred, available)
       end
 
+      TAG_PROMPT       = "tags (space-separated) › "
+      TAG_PROMPT_WIDTH = Text.display_width(TAG_PROMPT)
+
       def tag_prompt(columns : Int32) : String
-        full = "tags (space-separated) › "
         # Leave four columns for input and one for the cursor.
-        columns >= display_width(full) + 5 ? full : "tags › "
+        columns >= TAG_PROMPT_WIDTH + 5 ? TAG_PROMPT : "tags › "
       end
 
       # The longest suffix of `text` that fits in `room` columns, so the end
