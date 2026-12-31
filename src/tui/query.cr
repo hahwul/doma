@@ -27,7 +27,11 @@ module Doma
         tag_includes : Array(String),
         tag_excludes : Array(String),
         id_prefixes : Array(String),
-        terms : Array(Term)
+        terms : Array(Term) do
+        def gated? : Bool
+          !tag_includes.empty? || !tag_excludes.empty? || !id_prefixes.empty?
+        end
+      end
 
       record Scored, entry : Entry, score : Int32, positions : Array(Int32)
 
@@ -42,7 +46,7 @@ module Doma
           return if query.empty?
           parsed = Query.parse(query)
           if parsed.terms.empty?
-            return if parsed.tag_includes.empty? && parsed.tag_excludes.empty? && parsed.id_prefixes.empty?
+            return unless parsed.gated?
             indices = [] of Int32
             Query.each_candidate(@entries, parsed) { |_, i| indices << i }
             @indices = indices
@@ -66,6 +70,7 @@ module Doma
       end
 
       def parse(raw : String) : Parsed
+        TagGlob.trim_cache
         tag_includes = [] of String
         tag_excludes = [] of String
         id_prefixes = [] of String
@@ -93,8 +98,12 @@ module Doma
       # order — so an empty query preserves the caller's ordering (recency).
       def filter(entries : Array(Entry), parsed : Parsed) : Array(Scored)
         patterns = parsed.terms.map { |term| Fuzzy::Pattern.new(term.text, basename_bonus: !term.path_only) }
-        scored = patterns.empty? && parsed.tag_includes.empty? && parsed.id_prefixes.empty? && parsed.tag_excludes.empty? ? Array(Scored).new(entries.size) : [] of Scored
-        capacity = parsed.terms.sum(&.text.size)
+        if patterns.empty? && !parsed.gated?
+          return entries.map { |entry| Scored.new(entry, 0, [] of Int32) }
+        end
+        scored = [] of Scored
+        # Limit the initial reservation for large pasted queries.
+        capacity = Math.min(parsed.terms.sum(&.text.size), 128)
         # A rejected path leaves no retained highlights. Transfer
         # ownership of the buffer only when a match survives.
         positions = Array(Int32).new(capacity)
@@ -122,7 +131,7 @@ module Doma
 
       def each_candidate(entries : Array(Entry), parsed : Parsed, &)
         has_tags = !parsed.tag_includes.empty? || !parsed.tag_excludes.empty?
-        if !has_tags && parsed.id_prefixes.empty?
+        unless parsed.gated?
           entries.each_with_index { |entry, index| yield entry, index }
           return
         end
