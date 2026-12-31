@@ -123,7 +123,7 @@ module Doma::CLI
       end
       parser.parse(args)
 
-      query = positional.empty? ? nil : positional.join(" ")
+      query = positional.size <= 1 ? positional.first? : positional.join(" ")
       tags.uniq!
 
       if pick_mode && (json_mode || paths_only)
@@ -154,7 +154,7 @@ module Doma::CLI
         tag_ex, set_ex = SweepArgs.split_sets(excludes)
         # Validate every glob before writing a streaming JSON prefix.
         (tag_in + tag_ex).each { |pattern| Doma::TagGlob.validate!(pattern) }
-        filter = Filter.new(tag_in, tag_ex, any_tags, query.try(&.unicode_normalize(:nfc).downcase))
+        filter = Filter.new(tag_in, tag_ex, any_tags, query.try { |text| Doma::Entry.search_text(text) })
         failed = SweepArgs::FailedFilter.new(set_in, set_ex)
         dynamic = !branch.nil? || !set_in.empty? || !set_ex.empty?
         git_sets = !branch.nil? || {set_in, set_ex}.any? { |sets| sets.any? { |name| name != "@failed" } }
