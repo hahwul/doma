@@ -134,7 +134,7 @@ module Doma
           entry.tags.each do |raw|
             ttl = entry.expirations.try(&.[raw]?)
             each_tag(raw, entry.path, skipped_messages) do |tag|
-              ttls[tag] = ttls.has_key?(tag) ? longer_ttl(ttls[tag], ttl) : ttl
+              ttls[tag] = ttls.fetch(tag) { ttl }.try { |existing| longer_ttl(existing, ttl) }
             end
           end
           # Register the path once, even for an untagged directory. A
