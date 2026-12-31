@@ -166,7 +166,7 @@ class Doma::Database
   end
 
   private def literal_scope(includes, excludes, include_expired, any_tags)
-    tags = includes.uniq
+    tags = includes.size > 1 ? includes.uniq : includes
     # SQLite commonly drives the join from the first binding. Prefer
     # the smaller set when just one of the two tags is widespread.
     if tags.size == 2 && !sparse_tags?([tags.first]) && sparse_tags?([tags.last])
@@ -194,7 +194,7 @@ class Doma::Database
       predicates << "d.id NOT IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
                     "WHERE t.name IN (#{Sql.placeholders_for(excludes.size)})#{expiry})"
     end
-    args = tags + excludes
+    args = excludes.empty? && any_tags.empty? ? tags : tags + excludes
     unless any_tags.empty?
       predicates << "d.id IN (SELECT dt.directory_id FROM directory_tags dt JOIN tags t ON t.id = dt.tag_id " \
                     "WHERE t.name IN (#{Sql.placeholders_for(any_tags.size)})#{expiry})"
