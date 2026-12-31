@@ -143,7 +143,7 @@ module Doma
           # snapshot from another machine may point to an absent path.
           now = Time.utc.to_unix
           directory_id, existed = db.register_directory_tx(cnn, abs, now)
-          db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge, tag_ids: tag_ids) { |tag| ttls[tag] }
+          db.attach_tags_tx(cnn, directory_id, ttls.keys, now, merge: mode == Mode::Merge, tag_ids: tag_ids) { |tag| ttls[tag] } unless ttls.empty?
           existed ? (updated += 1) : (added += 1)
           if (remote = entry.remote.presence) && !clonable.has_key?(abs) && absent?(abs)
             clonable[abs] = remote
