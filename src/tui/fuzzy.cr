@@ -65,10 +65,10 @@ module Doma
 
         # Append this term's indices to the caller's scratch buffer.
         # A miss may leave a partial match, discarded with the row.
-        def append_score(target : String, positions : Array(Int32)) : Int32?
+        def append_score(target : String, positions : Array(Int32)?) : Int32?
           return 0 if @chars.empty?
           return if @chars.size > target.bytesize
-          start = positions.size
+          first_index = 0
           matched = 0
           wanted = @chars.first
 
@@ -88,11 +88,12 @@ module Doma
                 total += CONSECUTIVE if gap == 0
                 gap_total += gap
               else
+                first_index = index
                 total += index == 0 ? START : -LEAD_GAP
               end
 
               last_index = index
-              positions << index
+              positions.try(&.push(index))
               matched += 1
               break if matched == @chars.size
               wanted = @chars[matched]
@@ -103,7 +104,7 @@ module Doma
 
           total -= Math.min(gap_total * GAP_PENALTY, GAP_CAP)
           # Greedy matches are strictly increasing, so only the first matters.
-          total += BASENAME if @basename_bonus && positions[start] >= basename_start(target)
+          total += BASENAME if @basename_bonus && first_index >= basename_start(target)
           total
         end
 

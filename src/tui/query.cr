@@ -56,11 +56,9 @@ module Doma
             patterns = Query.patterns_for(parsed)
             @patterns = patterns
             ranks = [] of Rank
-            scratch = [] of Int32
             needs_sort = false
             Query.each_candidate(@entries, parsed) do |entry, index|
-              scratch.clear
-              if score = Query.score_path(entry.path, patterns, scratch)
+              if score = Query.score_path(entry.path, patterns, nil)
                 needs_sort = true if !ranks.empty? && score > ranks.last.score
                 ranks << Rank.new(index, score)
               end
@@ -209,7 +207,7 @@ module Doma
         end
       end
 
-      def score_path(path : String, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)) : Int32?
+      def score_path(path : String, patterns : Array(Fuzzy::Pattern), positions : Array(Int32)?) : Int32?
         # Match the same NFC path the TUI draws, including on macOS.
         path = path.unicode_normalize(:nfc) unless path.ascii_only?
         total = 0
@@ -218,7 +216,7 @@ module Doma
           return unless score
           total += score
         end
-        if patterns.size > 1
+        if positions && patterns.size > 1
           previous = -1
           positions.sort!.reject! do |index|
             duplicate = previous == index
