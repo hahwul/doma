@@ -58,26 +58,25 @@ module Doma
       !Process.find_executable("git").nil?
     end
 
+    private STATUS_ARGS = %w[status --porcelain=v2 --branch --show-stash --untracked-files=all]
+
     def probe(path : String) : Status
       # git exits non-zero (128) outside a work tree; 0 for both clean
       # and dirty repos. So success cleanly separates repo from non-repo.
       # The dirty count is per file and must hold even if the user's git
       # config hides untracked files or collapses them into directories.
-      read_status(path, %w[status --porcelain=v2 --branch --show-stash --untracked-files=all])
+      read_status(path, STATUS_ARGS)
     end
 
     # Branch and upstream selectors never inspect dirty counts. Keep
     # using status so bare repos are rejected and unborn branches work.
     # Only @dirty needs to enumerate untracked files and submodules.
     def probe_selector(path : String, *, dirty : Bool) : Status
-      args = %w[status --porcelain=v2 --branch]
-      if dirty
-        args << "--untracked-files=all"
-      else
-        args << "--untracked-files=no" << "--ignore-submodules=all"
-      end
-      read_status(path, args)
+      read_status(path, dirty ? DIRTY_ARGS : BRANCH_ARGS)
     end
+
+    private DIRTY_ARGS  = %w[status --porcelain=v2 --branch --untracked-files=all]
+    private BRANCH_ARGS = %w[status --porcelain=v2 --branch --untracked-files=no --ignore-submodules=all]
 
     private def read_status(path : String, args : Array(String)) : Status
       status = read_git(path, args) { |io| parse(io) } || NON_GIT
