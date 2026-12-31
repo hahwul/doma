@@ -163,8 +163,10 @@ module Doma
           entries.each_with_index { |entry, index| yield entry, index }
           return
         end
+        prefix = parsed.id_prefixes.max_by?(&.bytesize)
+        return if prefix && !parsed.id_prefixes.all? { |part| prefix.starts_with?(part) }
         entries.each_with_index do |entry, index|
-          next unless id_satisfy?(entry, parsed)
+          next if prefix && !Entry.search_text(entry.short_id).starts_with?(prefix)
           next if has_tags && !TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
           yield entry, index
         end
@@ -236,12 +238,6 @@ module Doma
 
       private def strip_prefix(token : String, prefix : String) : String?
         token.starts_with?(prefix) ? token.byte_slice(prefix.bytesize..) : nil
-      end
-
-      private def id_satisfy?(entry : Entry, parsed : Parsed) : Bool
-        return true if parsed.id_prefixes.empty?
-        id = Entry.search_text(entry.short_id)
-        parsed.id_prefixes.all? { |prefix| id.starts_with?(prefix) }
       end
     end
   end
