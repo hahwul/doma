@@ -234,7 +234,12 @@ class Doma::Database
       )
       FROM directories d #{scope} #{order_clause(sort)}
       SQL
-      id, short_id, path, base, created, used, joined = row.read(*ENTRY_ROW)
+      fields = row.read(*ENTRY_ROW)
+      unless fields.last.try(&.includes?('\u001e'))
+        yield build_entry(fields)
+        next
+      end
+      id, short_id, path, base, created, used, joined = fields
       tags = [] of String
       deadlines = nil
       if joined
