@@ -76,7 +76,7 @@ module Doma::CLI
       n
     end
 
-    private BARS = Array.new(25) { |size| "█" * size }
+    private BARS = {{ (0..24).map { |size| "█" * size } }}
 
     private def render_text(stats : Doma::Database::Stats, group_prefix : Bool)
       top_tags = stats.top_tags
