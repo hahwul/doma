@@ -41,7 +41,7 @@ module Doma
     # `-t ','`, `-t '  '`) instead of letting it slip through as a silent
     # no-op tag write that prints a misleading "added (no tags)".
     def split_tag_flag!(raw : String, flag : String = "-t") : Array(String)
-      parts = raw.split(',').map(&.strip).reject(&.empty?)
+      parts = raw.split(',').map!(&.strip).reject!(&.empty?)
       if parts.empty?
         raise ValidationError.new("tag is empty (#{flag} got an empty value)")
       end
