@@ -455,7 +455,12 @@ class Doma::Database
   # so ordering by name keeps its JSON output stable.
   def tag_expirations_bulk(ids : Array(Int64), *, include_past : Bool = false) : Hash(Int64, Hash(String, Int64))
     result = {} of Int64 => Hash(String, Int64)
+    return result if ids.empty?
     cutoff = include_past ? nil : Time.utc.to_unix
+    if ids.size >= Sql::MAX_BINDS
+      # A negative probe is itself a complete answer at this instant.
+      return result unless @db.query_one?("SELECT 1 FROM directory_tags WHERE expires_at IS NOT NULL LIMIT 1", as: Int64)
+    end
     Sql.each_batch(ids.size < Sql::MAX_BINDS ? ids : ids.uniq, fixed: 1) do |batch|
       @db.query_each(
         "SELECT dt.directory_id, t.name, dt.expires_at FROM directory_tags dt " \
