@@ -26,7 +26,8 @@ module Doma
         distance = if input.ascii_only? && candidate.ascii_only?
                      bounded_distance(input.to_slice, candidate.to_slice, costs, max_distance)
                    else
-                     bounded_distance(input_chars ||= input.chars, candidate.chars, costs, max_distance)
+                     input_chars ||= input.chars
+                     bounded_distance(input_chars, candidate.chars, costs, max_distance)
                    end
         next if distance > max_distance
         return candidate if distance.zero?
@@ -116,7 +117,7 @@ module Doma
           glob = direct.empty? ? "#{input}/**" : "#{input}/*"
           sample = children.first(2).join(", ")
           more = children.size > 2 ? ", ..." : ""
-          return "did you mean '#{glob}'? (matches #{sample}#{more})"
+          "did you mean '#{glob}'? (matches #{sample}#{more})"
         end
       end
     end
