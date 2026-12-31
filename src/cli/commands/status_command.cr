@@ -194,7 +194,7 @@ module Doma::CLI
       now = Time.utc.to_unix
       states.each_with_index do |s, i|
         text, columns = shown[i]
-        path = color ? text.colorize(:cyan).to_s : text
+        path = color ? text.colorize(:cyan) : text
         # Pad the plain text; colorized strings carry invisible ANSI
         # bytes that would throw the column math off.
         pad = " " * (width - columns)
