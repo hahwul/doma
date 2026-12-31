@@ -25,9 +25,9 @@ module Doma
     # cache each call recompiles an identical regex. Trim between
     # finder edits so even a long selector list compiles once per pass.
     private CACHE_LIMIT = 128
-    private record Prefix, text : String do
+    private record Prefix, text : String, recursive : Bool do
       def matches?(name : String) : Bool
-        name.starts_with?(text) && !name.byte_index('/', text.bytesize)
+        name.starts_with?(text) && !name.byte_index(recursive ? '\n' : '/', text.bytesize)
       end
     end
 
@@ -113,8 +113,9 @@ module Doma
         )
       end
       if pattern.ends_with?('*')
-        prefix = pattern.rchop
-        return Prefix.new(prefix) unless pattern?(prefix)
+        recursive = pattern.ends_with?("**")
+        prefix = recursive ? pattern.rchop("**") : pattern.rchop
+        return Prefix.new(prefix, recursive) unless pattern?(prefix)
       end
       body = pattern.gsub(/\*\*|[*?]|[^*?]+/) do |m|
         case m

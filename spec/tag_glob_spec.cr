@@ -123,3 +123,13 @@ describe Doma::TagGlob do
     Doma::TagGlob.match?("a0/*", "a0/x").should be_true
   end
 end
+
+describe Doma::TagGlob do
+  it "preserves literal punctuation and wildcard boundaries on the prefix path" do
+    Doma::TagGlob.match?("한.+/*", "한.+/sub").should be_true
+    Doma::TagGlob.match?("한.+/*", "한.+/sub/path").should be_false
+    Doma::TagGlob.match?("한.+/**", "한.+/sub/path").should be_true
+    Doma::TagGlob.match?("한.+/**", "한.+/sub\npath").should be_false
+    Doma::TagGlob.match?("a***", "a/b").should be_true
+  end
+end
