@@ -503,10 +503,12 @@ class Doma::Database
 
     # Count live bindings per tag first. Prefix rollups must happen
     # before LIMIT, and a bare tag stays separate from its descendants.
+    # LIMIT -1 prevents SQLite from flattening this subquery and
+    # repeating the correlated counts for the filter and the sort.
     counts = <<-SQL
-      SELECT t.name AS tag, COUNT(*) AS cnt
-      #{LIVE_BINDINGS}
-      GROUP BY t.id
+      SELECT tag, cnt FROM (
+        SELECT t.name AS tag, #{LIVE_COUNT} AS cnt FROM tags t LIMIT -1
+      ) WHERE cnt > 0
       SQL
     if group_prefix
       counts = <<-SQL
