@@ -93,9 +93,10 @@ module Doma
       def filter(entries : Array(Entry), parsed : Parsed) : Array(Scored)
         patterns = parsed.terms.map { |term| Fuzzy::Pattern.new(term.text, basename_bonus: !term.path_only) }
         scored = [] of Scored
+        capacity = parsed.terms.sum(&.text.size)
         # A rejected path leaves no retained highlights. Transfer
         # ownership of the buffer only when a match survives.
-        positions = [] of Int32
+        positions = Array(Int32).new(capacity)
 
         needs_sort = false
         each_candidate(entries, parsed) do |entry|
@@ -107,7 +108,7 @@ module Doma
           if total = score_path(entry.path, patterns, positions)
             needs_sort = true if !scored.empty? && total > scored.last.score
             scored << Scored.new(entry, total, positions)
-            positions = [] of Int32
+            positions = Array(Int32).new(capacity)
           else
             positions.clear unless positions.empty?
           end
