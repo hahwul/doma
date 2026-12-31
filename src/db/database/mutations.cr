@@ -70,6 +70,17 @@ class Doma::Database
                  "ON CONFLICT(directory_id, tag_id) DO UPDATE SET expires_at = excluded.expires_at " \
                  "WHERE directory_tags.expires_at IS NOT excluded.expires_at"
                end
+    return if tags.empty?
+    if tags.size == 1
+      tag = tags.first
+      cnn.exec("INSERT OR IGNORE INTO tags (name, created_at) VALUES (?, ?)", tag, now)
+      cnn.exec(<<-SQL, directory_id, tag, yield tag)
+        INSERT INTO directory_tags (directory_id, tag_id, expires_at)
+        VALUES (?, (SELECT id FROM tags WHERE name = ?), ?)
+        #{conflict}
+        SQL
+      return
+    end
     Sql.each_batch(tags, per_row: 2, fixed: 1) do |batch|
       pairs = Sql.placeholders_for(batch.size, "(?, ?)")
       args = Array(DB::Any).new(batch.size * 2 + 1)
