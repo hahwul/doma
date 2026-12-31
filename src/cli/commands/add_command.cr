@@ -142,6 +142,7 @@ module Doma::CLI
 
       # Validate lazily to preserve the path-first error for each input.
       # Successful validation is shared across the entire batch.
+      no_derived = [] of String
       validated = nil
       with_registry(dry_run) do |db|
         results = Array(JsonRow).new(json_mode ? positional.size : 0)
@@ -156,7 +157,7 @@ module Doma::CLI
             derived = if use_basename || use_git || use_project
                         derive_tags(abs, use_basename, use_git, git_explicit, use_project) - user_tags
                       else
-                        [] of String
+                        no_derived
                       end
             Registration.new(abs, user_tags, derived)
           rescue ex : Doma::ValidationError
