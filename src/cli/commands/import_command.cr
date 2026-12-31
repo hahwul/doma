@@ -80,7 +80,7 @@ module Doma::CLI
              Doma::Database.open(db_path)
            end
       clonable = begin
-        result = Doma::Importer.from_file(db, file, mode: mode, dry_run: dry_run)
+        result = Doma::Importer.from_file(db, file, mode: mode, dry_run: dry_run, collect_remotes: clone || !Doma::Logger.quiet?)
         if dry_run
           verb = mode == Doma::Importer::Mode::Replace ? "replace" : "merge"
           Doma::Logger.info(
