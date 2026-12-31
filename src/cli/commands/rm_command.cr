@@ -147,8 +147,8 @@ module Doma::CLI
     end
 
     private def resolve_target(db : Doma::Database, raw : String) : String
-      return raw if File.exists?(raw)
       return raw unless Doma::ShortIdResolver.looks_like?(raw)
+      return raw if File.exists?(raw)
       # A registered hex-named dir that's gone from disk is still that
       # row — don't let its name resolve as another entry's short_id.
       return raw if registered_path?(db, raw)
