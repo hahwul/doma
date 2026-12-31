@@ -74,12 +74,11 @@ module Doma
       # byte becomes `?` so the row stays recognizable. Tab (0x09) passes
       # through — terminals render it as a gap, not an injection.
       def sanitize(text : String) : String
-        return text unless text.each_char.any? { |c| control_byte?(c) }
-        text.gsub { |c| control_byte?(c) ? '?' : c }
+        return text unless text.each_byte.any? { |byte| control_byte?(byte) }
+        text.gsub { |c| control_byte?(c.ord) ? '?' : c }
       end
 
-      private def control_byte?(c : Char) : Bool
-        ord = c.ord
+      private def control_byte?(ord : Int) : Bool
         (ord < 0x20 && ord != 0x09) || ord == 0x7f
       end
 
