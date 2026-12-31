@@ -250,7 +250,8 @@ class Doma::Database
     if active_at && args.size == Sql::MAX_BINDS
       return each_tagged_entry(@db, scope, args, order_clause(sort)) { |entry| yield entry.active_at(active_at) }
     end
-    if sort.recent? || !scope.empty?
+    # An unfiltered scan can already follow the path or recency index.
+    unless scope.empty?
       return each_compact_listing(scope, args, sort, active_at) { |entry| yield entry }
     end
     each_tagged_entry(@db, scope, args, order_clause(sort), active_at) { |entry| yield entry }

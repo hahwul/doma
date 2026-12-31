@@ -258,7 +258,7 @@ describe "Recent listing projection" do
       db.add("/compact/c", ["gone"], validate_path: false, expires_at: 1_i64)
       [nil, 2_i64].each do |cutoff|
         rows = [] of Doma::Entry
-        db.each_listing(sort: Doma::Database::SortBy::Recent, active_at: cutoff) { |row| rows << row }
+        db.each_listing(sort: Doma::Database::SortBy::Recent, active_at: cutoff, paths: Set{"/compact/a", "/compact/b", "/compact/c"}) { |row| rows << row }
         rows.map(&.path).should eq(%w[/compact/a /compact/b /compact/c])
         rows.first.tags.should eq(cutoff ? ["z"] : %w[C++ work:core z])
         rows.first.expirations.try(&.["z"]).should eq(Int64::MAX)
