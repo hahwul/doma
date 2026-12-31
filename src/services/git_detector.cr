@@ -144,6 +144,7 @@ module Doma
     # A comment starts outside double quotes. Strip whitespace around the
     # value before decoding quotes and escapes so quoted spaces survive.
     private def config_value(raw : String) : String?
+      return raw.strip unless raw.matches?(/["#;\\]/)
       match = raw.match(/\A((?:[^"#;\\]|"(?:[^"\\]|\\[ntb"\\])*"|\\[ntb"\\])*)(?=[#;]|\z)/)
       return unless match
 
