@@ -493,28 +493,7 @@ class Doma::Database
   def stats(top_n : Int32 = 10, recent_n : Int32 = 5, used_n : Int32 = 5, *, group_prefix : Bool = false) : Stats
     total_dirs, total_tags = totals
 
-    # Count live bindings per tag first. Prefix rollups must happen
-    # before LIMIT, and a bare tag stays separate from its descendants.
-    # LIMIT -1 prevents SQLite from flattening this subquery and
-    # repeating the correlated counts for the filter and the sort.
-    counts = <<-SQL
-      SELECT tag, cnt FROM (
-        SELECT t.name AS tag, #{LIVE_COUNT} AS cnt FROM tags t LIMIT -1
-      ) WHERE cnt > 0
-      SQL
-    if group_prefix
-      counts = <<-SQL
-        SELECT CASE WHEN instr(tag, '/') = 0 THEN tag
-                    ELSE substr(tag, 1, instr(tag, '/')) || '*' END AS tag_group,
-               SUM(cnt) AS cnt
-        FROM (#{counts})
-        GROUP BY tag_group
-        SQL
-    end
-    top = @db.query_all("#{counts} ORDER BY cnt DESC, 1 ASC LIMIT ?", top_n) do |row|
-      TagSummary.new(row.read(String), row.read(Int64))
-    end
-
+    top = top_n.zero? ? [] of TagSummary : ranked_tags(top_n, group_prefix)
     recent = @db.query_all(
       <<-SQL, recent_n, as: {path: String, created_at: Int64}
         SELECT path, created_at
@@ -538,6 +517,30 @@ class Doma::Database
     )
 
     Stats.new(total_dirs, total_tags, top, recent, most_used)
+  end
+
+  private def ranked_tags(top_n, group_prefix)
+    # Count live bindings per tag first. Prefix rollups must happen
+    # before LIMIT, and a bare tag stays separate from its descendants.
+    # LIMIT -1 prevents SQLite from flattening this subquery and
+    # repeating the correlated counts for the filter and the sort.
+    counts = <<-SQL
+      SELECT tag, cnt FROM (
+        SELECT t.name AS tag, #{LIVE_COUNT} AS cnt FROM tags t LIMIT -1
+      ) WHERE cnt > 0
+      SQL
+    if group_prefix
+      counts = <<-SQL
+        SELECT CASE WHEN instr(tag, '/') = 0 THEN tag
+                    ELSE substr(tag, 1, instr(tag, '/')) || '*' END AS tag_group,
+               SUM(cnt) AS cnt
+        FROM (#{counts})
+        GROUP BY tag_group
+        SQL
+    end
+    @db.query_all("#{counts} ORDER BY cnt DESC, 1 ASC LIMIT ?", top_n) do |row|
+      TagSummary.new(row.read(String), row.read(Int64))
+    end
   end
 
   # ------------------------------------------------------------------
