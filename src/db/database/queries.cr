@@ -311,10 +311,20 @@ class Doma::Database
   # directory lookup, and only when hiding basename aliases. In that
   # branch dt.directory_id is unambiguous (one active association).
   def each_tag_summary(*, check_name : Bool = false, &)
-    basename = check_name ? "CASE WHEN COUNT(*) = 1 THEN " \
-                            "(SELECT basename FROM directories WHERE id = dt.directory_id) END" : "NULL"
+    unless check_name
+      @db.query_each(<<-SQL) do |row|
+        SELECT t.name, (SELECT COUNT(*) FROM directory_tags dt
+                        WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+        FROM tags t ORDER BY t.name
+        SQL
+        name, count = row.read(String, Int64)
+        yield TagSummary.new(name, count), false unless count.zero?
+      end
+      return
+    end
     @db.query_each(<<-SQL) do |row|
-      SELECT t.name, COUNT(*) AS cnt, #{basename}
+      SELECT t.name, COUNT(*) AS cnt, CASE WHEN COUNT(*) = 1 THEN
+          (SELECT basename FROM directories WHERE id = dt.directory_id) END
       #{LIVE_BINDINGS}
       GROUP BY t.name
       ORDER BY t.name
