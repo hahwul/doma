@@ -41,8 +41,18 @@ module Doma
     # A path with at most k edits stays inside the diagonal band
     # |i-j| <= k. Only the previous row is needed, reused across names.
     private def bounded_distance(a, b, costs, limit)
-      n = a.size
-      m = b.size
+      start = 0
+      stop = Math.min(a.size, b.size)
+      while start < stop && a[start] == b[start]
+        start += 1
+      end
+      n = a.size - start
+      m = b.size - start
+      while n > 0 && m > 0 && a[start + n - 1] == b[start + m - 1]
+        n -= 1
+        m -= 1
+      end
+      return n + m if n.zero? || m.zero?
       over = limit + 1
       (0..Math.min(n, limit)).each { |j| costs[j] = j }
       (1..m).each do |i|
@@ -53,7 +63,7 @@ module Doma
         minimum = costs[left - 1]
         (left..right).each do |j|
           above = j == i + limit ? over : costs[j]
-          replace = diag + (a[j - 1] == b[i - 1] ? 0 : 1)
+          replace = diag + (a[start + j - 1] == b[start + i - 1] ? 0 : 1)
           costs[j] = Math.min(replace, Math.min(above, costs[j - 1]) + 1)
           minimum = Math.min(minimum, costs[j])
           diag = above
