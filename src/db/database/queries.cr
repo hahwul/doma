@@ -437,7 +437,18 @@ class Doma::Database
 
   # Include lapsed deadlines when inspecting or trashing a directory.
   def tag_expirations(directory_id : Int64, *, include_past : Bool = false) : Hash(String, Int64)
-    tag_expirations_bulk([directory_id], include_past: include_past)[directory_id]? || {} of String => Int64
+    deadlines = {} of String => Int64
+    condition = include_past ? "IS NOT NULL" : "> #{NOW_EPOCH}"
+    @db.query_each(<<-SQL, directory_id) do |row|
+      SELECT t.name, dt.expires_at FROM directory_tags dt
+      JOIN tags t ON t.id = dt.tag_id
+      WHERE dt.directory_id = ? AND dt.expires_at #{condition}
+      ORDER BY t.name
+      SQL
+      name, at = row.read(String, Int64)
+      deadlines[name] = at
+    end
+    deadlines
   end
 
   # Use one cutoff for all batches. Each directory belongs to one batch,
