@@ -12,7 +12,10 @@ module Doma
 
     # Returns the canonicalized tag or raises ValidationError.
     def tag!(raw : String) : String
-      cleaned = raw.strip
+      validate_tag!(raw.strip)
+    end
+
+    private def validate_tag!(cleaned : String) : String
       raise ValidationError.new("tag is empty") if cleaned.empty?
       if cleaned.bytesize > MAX_TAG_LEN
         raise ValidationError.new("tag '#{cleaned}' exceeds #{MAX_TAG_LEN} bytes")
@@ -57,12 +60,13 @@ module Doma
       tags = [] of String
       raw.each do |value|
         unless value.includes?(',')
-          tags << tag!(value) unless value.strip.empty?
+          tag = value.strip
+          tags << validate_tag!(tag) unless tag.empty?
           next
         end
         value.split(',') do |part|
           tag = part.strip
-          tags << tag!(tag) unless tag.empty?
+          tags << validate_tag!(tag) unless tag.empty?
         end
       end
       tags.uniq!
