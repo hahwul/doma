@@ -223,16 +223,22 @@ module Doma::CLI
 
         now = Time.utc.to_unix
         if json_mode && stream
-          JSON.build(STDOUT) do |json|
+          buffer = IO::Memory.new(32 * 1024)
+          JSON.build(buffer) do |json|
             json.array do
               accept_all = !dynamic && !query && tag_in.empty? && tag_ex.empty? && any_tags.empty?
               cutoff = include_expired ? nil : now
               db.each_listing(tag_in, by, any_tags: any_tags, paths: failed.scope, active_at: cutoff) do |entry|
                 next unless accept_all || (failed.matches?(entry.path) && filter.matches?(entry))
                 write_row(json, entry, check_existence)
+                if buffer.size >= 32 * 1024
+                  STDOUT.write(buffer.to_slice)
+                  buffer.clear
+                end
               end
             end
           end
+          STDOUT.write(buffer.to_slice)
           puts
           return
         end
