@@ -243,9 +243,9 @@ module Doma
       private def perform_add(path : String, tags_raw : String)
         raw = path.empty? ? current_dir : path
         abs = Doma::Validator.path!(raw)
-        names = tags_raw.split.reject(&.empty?)
+        names = tags_raw.split
         tags = names.empty? ? [] of String : Doma::Validator.tags!(names)
-        tags = (tags + auto_tags(abs)).uniq
+        tags.concat(auto_tags(abs)).uniq!
         # Path already validated above; skip db.add's redundant re-validation
         # (matches AddCommand).
         @db.add(abs, tags, validate_path: false)
