@@ -23,6 +23,7 @@ module Doma
       def tag_hint(tags : Array(String), columns : Int32) : String
         return "" if tags.empty?
         limit = tag_hint_limit(columns)
+        return "" if limit.zero?
         String.build do |io|
           tags.each_with_index do |tag, i|
             break if limit <= 0
