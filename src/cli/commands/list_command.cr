@@ -31,7 +31,7 @@ module Doma::CLI
     private record Filter, includes : Array(String), excludes : Array(String), any_tags : Set(String), query : String? do
       def matches?(entry : Doma::Entry) : Bool
         term = query
-        (!term || entry.matches_query?(term)) && Doma::TagGlob.satisfy?(entry.tags, includes, excludes, any_tags)
+        Doma::TagGlob.satisfy?(entry.tags, includes, excludes, any_tags) && (!term || entry.matches_query?(term))
       end
     end
 
