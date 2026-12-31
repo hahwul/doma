@@ -68,7 +68,7 @@ module Doma
         def append_score(target : String, positions : Array(Int32)?) : Int32?
           return 0 if @chars.empty?
           return if @chars.size > target.bytesize
-          first_index = 0
+          first_offset = 0
           matched = 0
           wanted = @chars.first
 
@@ -88,7 +88,7 @@ module Doma
                 total += CONSECUTIVE if gap == 0
                 gap_total += gap
               else
-                first_index = index
+                first_offset = index
                 total += index == 0 ? START : -LEAD_GAP
               end
 
@@ -104,15 +104,11 @@ module Doma
 
           total -= Math.min(gap_total * GAP_PENALTY, GAP_CAP)
           # Greedy matches are strictly increasing, so only the first matters.
-          total += BASENAME if @basename_bonus && first_index >= basename_start(target)
+          if @basename_bonus
+            offset = target.ascii_only? ? first_offset : target.char_index_to_byte_index(first_offset).not_nil!
+            total += BASENAME unless target.byte_index('/', offset)
+          end
           total
-        end
-
-        # Codepoint index of the first character of the basename — one past the
-        # last `/`, or 0 when the target has no separator.
-        private def basename_start(target : String) : Int32
-          idx = target.rindex('/')
-          idx ? idx + 1 : 0
         end
       end
     end
