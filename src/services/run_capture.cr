@@ -89,7 +89,7 @@ module Doma
         split -= 1
       end
       @chunks << @spool.store(data[0, split])
-      tail = data[split..].dup
+      tail = data[split..]
       pending.clear
       pending.write(tail)
     end
