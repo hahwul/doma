@@ -295,3 +295,19 @@ describe "Removal identity conflicts" do
     end
   end
 end
+
+describe "Projected pins" do
+  it "respects repeated literals, expired exclusions and stale identities" do
+    with_temp_db do |db|
+      db.add("/pin/a", %w[dev js], validate_path: false)
+      db.add("/pin/a", %w[old], validate_path: false, expires_at: 1_i64)
+      db.add("/pin/b", %w[dev js old], validate_path: false)
+      db.add("/pin/c", %w[dev js], validate_path: false)
+      matches = db.pin_targets(%w[dev js dev], %w[old])
+      matches.map(&.path).should eq(%w[/pin/a /pin/c])
+      db.move_path("/pin/c", "/pin/other", validate_path: false)
+      expect_raises(Doma::ConflictError) { db.pin("snapshot", matches, 60_i64) }
+      db.tag_exists?("snapshot").should be_false
+    end
+  end
+end
