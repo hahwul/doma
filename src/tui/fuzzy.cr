@@ -78,7 +78,7 @@ module Doma
           previous = '\0'
 
           target.each_char_with_index do |char, index|
-            if char.downcase == wanted
+            if (char.ascii? ? char.downcase(:ascii) : char.downcase) == wanted
               total += MATCH
               total += BOUNDARY if index == 0 || BOUNDARY_BEFORE.includes?(previous)
               total += CAMEL if index > 0 && char.uppercase? && previous.lowercase?
