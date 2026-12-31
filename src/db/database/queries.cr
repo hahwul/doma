@@ -252,7 +252,9 @@ class Doma::Database
   private def sort_tags(entry : Entry) : Entry
     entry.tags.sort! if entry.tags.size > 1
     if (deadlines = entry.expirations) && deadlines.size > 1
-      entry.expirations = deadlines.keys.sort!.to_h { |name| {name, deadlines[name]} }
+      ordered = Hash(String, Int64).new(initial_capacity: deadlines.size)
+      entry.tags.each { |name| deadlines[name]?.try { |at| ordered[name] = at } }
+      entry.expirations = ordered
     end
     entry
   end
