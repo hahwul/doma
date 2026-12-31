@@ -92,17 +92,20 @@ module Doma
       return if raw.empty?
       # A valid basename needs no substitutions or truncation.
       return raw if valid_spelling?(raw) && !raw.ends_with?('/') && !raw.includes?("//")
-      cleaned = raw.gsub(/[^A-Za-z0-9_.\-+:\/]/, "")
-      cleaned = cleaned.lstrip("._-+:/")
-      # Collapse doubled slashes so a derived name never yields an empty
-      # path segment — matching the rule `tag!` now enforces. Trailing
-      # slashes are dropped both here and after the length trim, since the
-      # cut can land on a `/` and re-expose one.
-      cleaned = cleaned.gsub(%r{/{2,}}, "/").rstrip("/")
-      return if cleaned.empty?
-      cleaned = cleaned[0, MAX_TAG_LEN].rstrip("/")
-      return if cleaned.empty?
-      cleaned
+      # All accepted characters are ASCII. Discard unsupported bytes
+      # and leading punctuation before truncating, coalescing slashes.
+      cleaned = String.build(MAX_TAG_LEN) do |io|
+        slash = false
+        raw.each_byte do |c|
+          next unless io.empty? ? alphanumeric?(c) : tag_byte?(c)
+          next if slash && c == '/'.ord
+          slash = c == '/'.ord
+          io.write_byte(c)
+          break if io.bytesize == MAX_TAG_LEN
+        end
+      end
+      cleaned = cleaned.rchop('/')
+      cleaned unless cleaned.empty?
     end
 
     # `~`/absolute-aware `File.expand_path` that survives a deleted cwd.
