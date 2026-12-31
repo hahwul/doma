@@ -197,9 +197,13 @@ module Doma::CLI
         # Pad the plain text; colorized strings carry invisible ANSI
         # bytes that would throw the column math off.
         pad = " " * (width - columns)
-        cells = [status_cell(s, color), branch_cell(s, color), ab_cell(s, color), stash_cell(s, color), age_cell(s, color)]
-          .reject(&.empty?).join("  ")
-        puts "#{path}#{pad}  #{cells}".rstrip
+        STDOUT << path << pad << "  " << status_cell(s, color)
+        if s.status.git
+          {branch_cell(s, color), ab_cell(s, color), stash_cell(s, color), age_cell(s, color)}.each do |cell|
+            STDOUT << "  " << cell unless cell.empty?
+          end
+        end
+        STDOUT.puts
       end
 
       puts ""
