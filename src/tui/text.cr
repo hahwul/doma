@@ -84,7 +84,12 @@ module Doma
       # through — terminals render it as a gap, not an injection.
       def sanitize(text : String) : String
         return text unless text.each_byte.any? { |byte| control_byte?(byte) }
-        text.gsub { |c| control_byte?(c.ord) ? '?' : c }
+        String.new(text.bytesize) do |buffer|
+          text.to_slice.each_with_index do |byte, i|
+            buffer[i] = control_byte?(byte) ? '?'.ord.to_u8 : byte
+          end
+          {text.bytesize, text.size}
+        end
       end
 
       private def control_byte?(ord : Int) : Bool
