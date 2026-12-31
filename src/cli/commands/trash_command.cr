@@ -102,8 +102,9 @@ module Doma::CLI
           width = Doma::TUI::Text.display_width(path)
         end
         pad = " " * (51 - width)
-        tags = e.tags.empty? ? "-" : e.tags.join(",")
-        puts "#{id}  #{age}  #{path}#{pad} #{tags}"
+        STDOUT << id << "  " << age << "  " << path << pad << ' '
+        e.tags.empty? ? STDOUT << '-' : e.tags.join(STDOUT, ",")
+        puts
       end
     end
 
