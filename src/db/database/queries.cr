@@ -243,14 +243,19 @@ class Doma::Database
       tags = [] of String
       deadlines = nil
       if joined
-        joined.split('\u001f') do |item|
-          if split = item.byte_index('\u001e')
-            name = item.byte_slice(0, split)
-            (deadlines ||= {} of String => Int64)[name] = item.byte_slice(split + 1..).to_i64
+        start = 0
+        while start < joined.bytesize
+          stop = joined.byte_index('\u001f', start) || joined.bytesize
+          item = joined.to_slice[start, stop - start]
+          if split = item.index(0x1e_u8)
+            name = joined.byte_slice(start, split)
+            deadline = start + split + 1
+            (deadlines ||= {} of String => Int64)[name] = joined.byte_slice(deadline, stop - deadline).to_i64
             tags << name
           else
-            tags << item
+            tags << joined.byte_slice(start, stop - start)
           end
+          start = stop + 1
         end
       end
       yield Entry.new(id, short_id, path, base, tags, created, used, Entry.sort_tags!(tags, deadlines))
