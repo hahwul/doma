@@ -10,11 +10,11 @@ module Doma
     MAX_PATH_LEN = 4096
 
     private def alphanumeric?(c : UInt8) : Bool
-      48 <= c <= 57 || 65 <= c <= 90 || 97 <= c <= 122
+      '0'.ord <= c <= '9'.ord || 'A'.ord <= c <= 'Z'.ord || 'a'.ord <= c <= 'z'.ord
     end
 
     private def tag_byte?(c : UInt8) : Bool
-      alphanumeric?(c) || "_.-+:/".byte_index(c) != nil
+      alphanumeric?(c) || !"_.-+:/".byte_index(c).nil?
     end
 
     private def valid_spelling?(tag : String) : Bool
@@ -38,7 +38,7 @@ module Doma
       end
       # `/` is a hierarchy separator (see `tags --tree`), so an empty
       # segment is meaningless and renders as a blank/`/` node in the
-      # tree. The pattern already blocks a leading slash (must start
+      # tree. The spelling check blocks a leading slash (must start
       # alphanumeric); reject the trailing-`/` and doubled-`//` cases too
       # rather than persist a tag the tree view can't display sanely.
       if cleaned.ends_with?('/') || cleaned.includes?("//")

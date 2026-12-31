@@ -93,7 +93,7 @@ module Doma
     end
 
     # Memoized compile — see `compile_matcher` for the translation. The
-    # glob → regex mapping is pure, so caching by pattern string is safe.
+    # pattern mapping is pure, so caching by pattern string is safe.
     private def matcher(pattern : String) : Regex | Prefix
       @@matchers[pattern] ||= compile_matcher(pattern)
     end
@@ -102,7 +102,7 @@ module Doma
       @@matchers.clear if @@matchers.size > CACHE_LIMIT
     end
 
-    # Compile a pattern to a Crystal regex. The alternation tries `**`
+    # Trailing stars use a literal prefix. Other globs use a regex. The alternation tries `**`
     # before `*` so it isn't split into two single-`*` tokens; literal
     # runs go through `Regex.escape`. Anchored on both ends — globs are
     # whole-string matches.

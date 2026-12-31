@@ -65,6 +65,7 @@ class Doma::Database
   # Keep every batch in the caller's transaction. Re-tagging refreshes
   # the TTL (including a reset to permanent). Restoring from trash must
   # preserve a live binding even if the snapshot has a different TTL.
+  # Optional tag IDs belong to one transaction that never deletes tags.
   def attach_tags_tx(cnn : DB::Connection, directory_id : Int64, tags : Array(String), now : Int64,
                      *, keep_existing : Bool = false, merge : Bool = false, tag_ids : Hash(String, Int64)? = nil, & : String -> Int64?)
     conflict = if keep_existing

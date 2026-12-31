@@ -442,6 +442,7 @@ class Doma::Database
   end
 
   def tag_hint(name : String)
+    return if name.empty? || TagGlob.pattern?(name)
     unless name.includes?('/')
       # Slash and zero are adjacent in SQLite's binary collation.
       children = Candidates.new(@db, "SELECT name FROM tags WHERE name >= ? AND name < ? ORDER BY name", ["#{name}/", "#{name}0"])
