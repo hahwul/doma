@@ -142,6 +142,7 @@ module Doma::CLI
 
       # Validate lazily to preserve the path-first error for each input.
       # Successful validation is shared across the entire batch.
+      plain_summary = nil
       no_derived = [] of String
       validated = nil
       with_registry(dry_run) do |db|
@@ -177,7 +178,11 @@ module Doma::CLI
             elsif json_mode
               results << JsonRow.new(path, item)
             elsif !Doma::Logger.quiet?
-              summary = summarize(item.user_tags, item.derived, ttl_label)
+              summary = if item.derived.empty?
+                          plain_summary ||= summarize(item.user_tags, item.derived, ttl_label)
+                        else
+                          summarize(item.user_tags, item.derived, ttl_label)
+                        end
               if dry_run
                 action = item.unchanged? ? "no change:" : "would add"
                 Doma::Logger.info "[dry-run] #{action} #{item.path} #{summary}"
