@@ -155,7 +155,9 @@ module Doma::CLI
             abs = Doma::Validator.path!(path)
             user_tags = validated ||= Doma::Validator.tags!(raw_tags)
             derived = if use_basename || use_git || use_project
-                        derive_tags(abs, use_basename, use_git, git_explicit, use_project) - user_tags
+                        auto = derive_tags(abs, use_basename, use_git, git_explicit, use_project)
+                        auto.reject! { |name| user_tags.includes?(name) } unless user_tags.empty?
+                        auto
                       else
                         no_derived
                       end
