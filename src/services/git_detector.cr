@@ -20,7 +20,10 @@ module Doma
       # filtering signal — `auto_tag.git=true` users would just see
       # `#git` everywhere — so it's left off.
       def to_tags : Array(String)
-        [host, repo].compact.uniq!
+        tags = [] of String
+        host.try { |name| tags << name }
+        repo.try { |name| tags << name unless name == host }
+        tags
       end
     end
 
