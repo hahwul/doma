@@ -128,6 +128,10 @@ module Doma
       return if size == 0
 
       cap = jobs.clamp(1, size)
+      if cap == 1
+        items.each { |item| yield item, work.call(item) }
+        return
+      end
       cursor = Atomic(Int64).new(0_i64)
       # Carries {index, result, error}; exactly one of result/error is
       # set. Index lets the consumer recover the originating item even
