@@ -243,13 +243,15 @@ module Doma::CLI
     # e.g. "tags: review (expires …), proj, crystal".
     private def summarize(user_tags : Array(String), derived : Array(String), ttl_label : String?) : String
       return "(no tags)" if user_tags.empty? && derived.empty?
-      parts = [] of String
-      unless user_tags.empty?
-        parts << user_tags.join(", ")
-        parts[-1] += " (#{ttl_label})" if ttl_label
+      String.build do |io|
+        io << "tags: "
+        unless user_tags.empty?
+          user_tags.join(io, ", ")
+          io << " (" << ttl_label << ')' if ttl_label
+          io << ", " unless derived.empty?
+        end
+        derived.join(io, ", ")
       end
-      parts.concat(derived)
-      "tags: #{parts.join(", ")}"
     end
 
     private def report_error(path, ex, batch_size, results)
