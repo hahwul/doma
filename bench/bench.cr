@@ -111,7 +111,7 @@ paths = Array.new(100_000) { |i| "/work/projects/prefix/checkout-#{i + 100000}/s
 rows = paths.map_with_index { |path, i| Doma::Entry.new(i.to_i64, "abc", path, "src", ["ruby"]) }
 sample_allocations("Rank and display a match") do
   matches = Doma::TUI::Query::Results.new(rows, "work path:src")
-  raise "unexpected picker results" unless matches.size == rows.size && !matches[10].positions.empty?
+  raise "unexpected picker results" if matches.size != rows.size || matches[10].positions.empty?
 end
 sample_allocations("Suggest a similar path") do
   guess = Doma::Suggester.suggest("/work/projects/prefix/checkout-12345x/src", paths)
