@@ -402,7 +402,7 @@ module Doma
       if kept
         AtomicFile.write(file_path) do |io|
           each_entry do |entry, line|
-            io.puts line.chomp unless window.includes?(entry.deleted_at)
+            io.puts line unless window.includes?(entry.deleted_at)
           end
         end
       else
