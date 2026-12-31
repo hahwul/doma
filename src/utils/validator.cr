@@ -56,6 +56,10 @@ module Doma
     def tags!(raw : Enumerable(String)) : Array(String)
       tags = [] of String
       raw.each do |value|
+        unless value.includes?(',')
+          tags << tag!(value) unless value.strip.empty?
+          next
+        end
         value.split(',') do |part|
           tag = part.strip
           tags << tag!(tag) unless tag.empty?
