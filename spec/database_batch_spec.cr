@@ -267,3 +267,18 @@ describe "Recent listing projection" do
     end
   end
 end
+
+describe "Picker aggregates" do
+  it "counts live matches once and preserves the path tie break" do
+    with_temp_db do |db|
+      db.first_and_count(Doma::Database::SortBy::Recent).should eq({nil, 0_i64})
+      %w[z b c].each { |name| db.add("/picker/#{name}", %w[x y], validate_path: false) }
+      db.add("/picker/a", %w[x], validate_path: false, expires_at: 1_i64)
+      db.first_path_and_count(%w[x], [] of String, false, Set(String).new).should eq({"/picker/b", 3_i64})
+      db.first_path_and_count(%w[x], %w[y], true, Set(String).new).should eq({"/picker/a", 1_i64})
+      db.first_and_count(Doma::Database::SortBy::Recent).should eq({"/picker/a", 4_i64})
+      db.bump_used!("/picker/z")
+      db.first_and_count(Doma::Database::SortBy::Recent).should eq({"/picker/z", 4_i64})
+    end
+  end
+end

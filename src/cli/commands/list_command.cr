@@ -172,6 +172,9 @@ module Doma::CLI
             first_only = mode.first? && Doma::Logger.quiet?
             if !first_only && !query && !pick_query && tag_in.empty? && tag_ex.empty? && any_tags.empty?
               first, count = db.first_and_count(by)
+            elsif !first_only && !query && !pick_query && (by.path? || mode.auto?) &&
+                  SweepArgs.project_paths?(tag_in, tag_ex, any_tags) && !tag_in.any? { |name| Doma::TagGlob.pattern?(name) }
+              first, count = db.first_path_and_count(tag_in, tag_ex, include_expired, any_tags)
             else
               each_pick_path(db, filter, pick_query, by, include_expired, first_only) do |path|
                 first ||= path

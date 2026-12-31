@@ -97,6 +97,13 @@ class Doma::Database
       SQL
   end
 
+  # In auto mode an ambiguous set never emits a choice, so its
+  # ordering is immaterial. For path order MIN also resolves ties.
+  def first_path_and_count(includes, excludes, include_expired, any_tags)
+    scope, args = literal_scope(includes, excludes, include_expired, any_tags)
+    @db.query_one("SELECT MIN(d.path), COUNT(*) FROM directories d #{scope}", args: args, as: {String?, Int64})
+  end
+
   # A single exact tag cannot duplicate paths. Join it directly to
   # avoid building a temporary ID set for this common pipeline.
   def each_path(tag : String?, sort : SortBy, include_expired : Bool, *, first_only : Bool = false, &)
