@@ -348,7 +348,8 @@ module Doma
 
       private def draw_path(x : Int32, y : Int32, scored : Query::Scored, base : Termisu::Attribute, selected : Bool, limit : Int32)
         # NFC, like Query.filter, so highlight positions line up.
-        path = Text.sanitize(scored.entry.path.unicode_normalize(:nfc))
+        raw = scored.entry.path
+        path = Text.sanitize(raw.ascii_only? ? raw : raw.unicode_normalize(:nfc))
         positions = scored.positions
         highlight = 0
         col = x
