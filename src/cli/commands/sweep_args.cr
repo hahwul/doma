@@ -137,6 +137,7 @@ module Doma::CLI
     # Splits `@set` names out of a selector list → {tags, sets}. Unknown
     # sets are an error, not a silent empty match.
     def self.split_sets(names : Array(String)) : {Array(String), Array(String)}
+      return {names, [] of String} if names.none?(&.starts_with?('@'))
       sets, tags = names.partition(&.starts_with?('@'))
       sets.each do |s|
         next if SETS.has_key?(s)
