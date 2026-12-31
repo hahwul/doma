@@ -73,6 +73,8 @@ module Doma
           else
             {"print", "print path to stdout"}
           end
+        add = @picking ? "" : " · ^a add"
+        @keys = "↑↓ move · enter #{@enter_hint}#{add} · ^y copy · ? help · esc quit"
       end
 
       # Runs the event loop until the user selects (Enter) or cancels
@@ -382,9 +384,7 @@ module Doma
         end
 
         count = "#{@scored.size}/#{@entries.size}"
-        add = @picking ? "" : " · ^a add"
-        keys = "↑↓ move · enter #{@enter_hint}#{add} · ^y copy · ? help · esc quit"
-        line = "#{count}   #{keys}"
+        line = "#{count}   #{@keys}"
         draw_text(2, y, line, fg: Termisu::Color.bright_black, max_x: @width)
       end
 
