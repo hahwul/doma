@@ -529,7 +529,7 @@ module Doma::CLI
         if entry = db.find_entry(db.row_path(candidate))
           # find_entry includes expired tags; --pick would never match those.
           active = entry.active_at(Time.utc.to_unix).tags
-          via = active.empty? ? "it has no tags (doma add #{candidate} -t TAG)" : "pick it by tag: #{active.map { |t| "##{t}" }.join(' ')}"
+          via = active.empty? ? "it has no tags (doma add #{candidate} -t TAG)" : "pick it by tag: #{active.join(' ') { |t| "##{t}" }}"
           return "#{entry.path} is already registered; #{via}"
         end
         return "to register this path, run: doma add #{candidate}"
