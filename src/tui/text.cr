@@ -25,7 +25,10 @@ module Doma
         limit = tag_hint_limit(columns)
         String.build do |io|
           tags.each_with_index do |tag, i|
-            break if i * 2 > limit
+            break if limit <= 0
+            # The label separator and hash each take one column.
+            limit -= i.zero? ? 1 : 2
+            limit -= display_width(tag)
             io << ' ' unless i.zero?
             io << '#' << tag
           end
