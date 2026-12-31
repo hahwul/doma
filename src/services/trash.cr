@@ -121,12 +121,14 @@ module Doma
     # Sort outside the lock. A stable descending sort after reversal
     # puts later appends first when several deletions share a second.
     def entries(*, prune : Bool = true) : Array(Entry)
+      ordered = true
       kept = with_lock(read_only: !prune) do
         cutoff = Time.utc.to_unix - DEFAULT_RETENTION_SECONDS
         expired = false
         result = [] of Entry
         each_entry do |entry|
           if entry.deleted_at >= cutoff
+            ordered = false if !result.empty? && result.last.deleted_at > entry.deleted_at
             result << entry
           else
             expired = true
@@ -135,7 +137,9 @@ module Doma
         rewrite!(result) if prune && expired
         result
       end
-      kept.reverse!.sort! { |a, b| b.deleted_at <=> a.deleted_at }
+      kept.reverse!
+      return kept if ordered
+      kept.sort! { |a, b| b.deleted_at <=> a.deleted_at }
     end
 
     # A bare restore needs just the newest recoverable entry. Equal
