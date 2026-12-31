@@ -111,10 +111,16 @@ module Doma::CLI
     private def render_paths(heading : String, empty_note : String, rows, color : Bool, &)
       return puts("#{heading} #{empty_note}") if rows.empty?
       puts heading
+      previous = nil
+      timestamp = ""
       rows.each do |row|
         at = yield row
+        if at != previous
+          timestamp = Doma::TimeFormatter.absolute(at)
+          previous = at
+        end
         shown = Doma::TUI::Text.sanitize(row[:path])
-        puts "  #{Doma::TimeFormatter.absolute(at)}  #{color ? shown.colorize(:cyan).to_s : shown}"
+        puts "  #{timestamp}  #{color ? shown.colorize(:cyan).to_s : shown}"
       end
     end
   end
