@@ -99,7 +99,9 @@ module Doma::CLI
       end
 
       states = probe_all(entries, jobs)
-      states.reject! { |s| probe_excludes.any? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } }
+      unless probe_excludes.empty?
+        states.reject! { |s| probe_excludes.any? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } }
+      end
       if states.empty?
         if filtered
           hint = Doma::Database.open { |db| SweepArgs.miss_hint(tags, db) } unless tags.empty?
