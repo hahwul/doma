@@ -275,7 +275,7 @@ module Doma::CLI
 
           written = true
           missing += 1 if count_missing && gone?(entry.path)
-          output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
+          output_row(entry, groups, json_mode, paths_only, check_existence, color, sep, now)
         end
 
         if git_sets || pick_mode
@@ -300,7 +300,7 @@ module Doma::CLI
           end
           entries.each do |entry|
             missing += 1 if count_missing && gone?(entry.path)
-            output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
+            output_row(entry, groups, json_mode, paths_only, check_existence, color, sep, now)
           end
         end
 
@@ -346,12 +346,12 @@ module Doma::CLI
     end
 
     # Ungrouped JSON is written directly inside its array.
-    private def output_row(entry, groups, json_mode, paths_only, check_existence, color, sep)
+    private def output_row(entry, groups, json_mode, paths_only, check_existence, color, sep, now)
       unless groups
         if paths_only
           STDOUT << entry.path << sep
         else
-          write_text_row(STDOUT, entry, check_existence, color)
+          write_text_row(STDOUT, entry, check_existence, color, now)
           STDOUT.puts
         end
         return
@@ -361,7 +361,7 @@ module Doma::CLI
       elsif json_mode
         groups.add(entry.tags, JSON.build { |json| write_row(json, entry, check_existence) })
       else
-        groups.add(entry.tags, String.build { |io| write_text_row(io, entry, check_existence, color) })
+        groups.add(entry.tags, String.build { |io| write_text_row(io, entry, check_existence, color, now) })
       end
     end
 
@@ -571,7 +571,7 @@ module Doma::CLI
     # Shared row formatter for the default (non-paths, non-json) output.
     # Extracted so the grouped renderer can prefix each line with two
     # spaces of indent without duplicating the column logic.
-    private def write_text_row(io : IO, e : Doma::Entry, check_existence : Bool, color : Bool) : Nil
+    private def write_text_row(io : IO, e : Doma::Entry, check_existence : Bool, color : Bool, now : Int64) : Nil
       shown = Doma::TUI::Text.sanitize(e.path)
       if color
         io << e.short_id.colorize(:dark_gray) << "  " << shown.colorize(:cyan)
@@ -581,7 +581,7 @@ module Doma::CLI
       io << '\t'
       e.tags.each_with_index do |tag, index|
         io << ' ' unless index.zero?
-        Doma::TagRenderer.write(io, tag, e.expirations.try(&.[tag]?), color)
+        Doma::TagRenderer.write(io, tag, e.expirations.try(&.[tag]?), color, now)
       end
       if check_existence && gone?(e.path)
         io << ' ' << (color ? "[gone]".colorize(:red) : "[gone]")

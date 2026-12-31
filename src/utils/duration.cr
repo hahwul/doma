@@ -80,8 +80,7 @@ module Doma
     # `Nu` form the parser accepts ("3d", "5m", …) so users can tell at
     # a glance what's about to lapse. Past expirations come back as
     # "expired" rather than a negative number.
-    def humanize_remaining(expires_at : Int64) : String
-      now = Time.utc.to_unix
+    def humanize_remaining(expires_at : Int64, now : Int64 = Time.utc.to_unix) : String
       # Compare before subtracting: `Int64::MIN - now` would overflow.
       return "expired" if expires_at <= now
       compact(expires_at - now)
