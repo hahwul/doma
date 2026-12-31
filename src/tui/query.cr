@@ -99,7 +99,8 @@ module Doma
         id_prefixes = [] of String
         terms = [] of Term
 
-        raw.unicode_normalize(:nfc).split do |tok|
+        raw = raw.unicode_normalize(:nfc) unless raw.ascii_only?
+        raw.split do |tok|
           if v = strip_prefix(tok, "tag:")
             tag_includes << v unless v.empty?
           elsif v = strip_prefix(tok, "-tag:") || strip_prefix(tok, "!tag:")
