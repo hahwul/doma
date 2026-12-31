@@ -494,7 +494,7 @@ class Doma::Database
     total_dirs, total_tags = totals
 
     top = top_n.zero? ? [] of TagSummary : ranked_tags(top_n, group_prefix)
-    recent = @db.query_all(
+    recent = recent_n.zero? ? [] of NamedTuple(path: String, created_at: Int64) : @db.query_all(
       <<-SQL, recent_n, as: {path: String, created_at: Int64}
         SELECT path, created_at
         FROM directories
