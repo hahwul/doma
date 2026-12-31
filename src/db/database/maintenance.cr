@@ -125,7 +125,7 @@ class Doma::Database
     transaction do |cnn|
       Sql.each_batch(candidates) do |batch|
         ids = batch.map(&.id)
-        current = {} of Int64 => RemovalTarget
+        current = Hash(Int64, RemovalTarget).new(initial_capacity: batch.size)
         cnn.query_each("SELECT id, path, short_id FROM directories WHERE id IN (#{Sql.placeholders_for(ids.size)})", args: ids) do |row|
           id, path, short_id = row.read(Int64, String, String)
           current[id] = RemovalTarget.new(id, path, short_id)
