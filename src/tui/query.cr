@@ -72,6 +72,12 @@ module Doma
           @scores.try(&.size) || @indices.try(&.size) || @entries.size
         end
 
+        def path_at?(index : Int32) : String?
+          return unless 0 <= index < size
+          row = @scores.try(&.[index].index) || @indices.try(&.[index]) || index
+          @entries[row].path
+        end
+
         def unsafe_fetch(index : Int) : Scored
           if scores = @scores
             rank = scores.unsafe_fetch(index)
