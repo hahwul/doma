@@ -117,8 +117,11 @@ module Doma::CLI
       end
 
       # A gone path or non-repo probes as NON_GIT, which is in none of them.
-      states.select! { |s| probe_sets.all? { |name| SweepArgs::STATUS_SETS[name].call(s.status) } } unless probe_sets.empty?
-      states.select! { |s| s.status.branch == branch } if branch
+      if branch || !probe_sets.empty?
+        states.select! do |s|
+          (!branch || s.status.branch == branch) && probe_sets.all? { |name| SweepArgs::STATUS_SETS[name].call(s.status) }
+        end
+      end
       # Commit age is a second git call, so only for the rows that survived.
       # (`jobs` is captured by the option block, so it needs a local to narrow.)
       j = jobs
