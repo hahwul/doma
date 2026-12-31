@@ -224,6 +224,7 @@ module Doma::CLI
       end
 
       db.transaction do |cnn|
+        tag_ids = {} of String => Int64 if batch.size > 1
         batch.each do |item|
           next unless item.is_a?(Registration)
           # Repeated paths in the batch see earlier writes. A concurrent
@@ -241,7 +242,7 @@ module Doma::CLI
             item.short_id = short_id
           end
           unless item.unchanged?
-            db.attach_tags_tx(cnn, id, item.tags, now) do |tag|
+            db.attach_tags_tx(cnn, id, item.tags, now, tag_ids: tag_ids) do |tag|
               expires_at unless item.derived.includes?(tag)
             end
           end

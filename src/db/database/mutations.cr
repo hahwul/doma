@@ -66,7 +66,7 @@ class Doma::Database
   # the TTL (including a reset to permanent). Restoring from trash must
   # preserve a live binding even if the snapshot has a different TTL.
   def attach_tags_tx(cnn : DB::Connection, directory_id : Int64, tags : Array(String), now : Int64,
-                     *, keep_existing : Bool = false, merge : Bool = false, & : String -> Int64?)
+                     *, keep_existing : Bool = false, merge : Bool = false, tag_ids : Hash(String, Int64)? = nil, & : String -> Int64?)
     conflict = if keep_existing
                  "ON CONFLICT(directory_id, tag_id) DO NOTHING"
                elsif merge
@@ -78,12 +78,13 @@ class Doma::Database
     return if tags.empty?
     if tags.size == 1
       tag = tags.first
-      tag_id = cnn.query_one?("SELECT id FROM tags WHERE name = ?", tag, as: Int64)
+      tag_id = tag_ids.try(&.[tag]?) || cnn.query_one?("SELECT id FROM tags WHERE name = ?", tag, as: Int64)
       unless tag_id
         inserted = cnn.exec("INSERT INTO tags (name, created_at) VALUES (?, ?)", tag, now)
         raise ConflictError.new("could not register tag #{tag}") unless inserted.rows_affected == 1
         tag_id = inserted.last_insert_id
       end
+      tag_ids[tag] = tag_id if tag_ids && tag_ids.size < Sql::MAX_BINDS
       cnn.exec(<<-SQL, directory_id, tag_id, yield tag)
         INSERT INTO directory_tags (directory_id, tag_id, expires_at)
         VALUES (?, ?, ?)
