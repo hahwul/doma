@@ -302,14 +302,24 @@ class Doma::Database
     WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT}
     SQL
 
+  # The expiry range probe runs once per statement. If no association
+  # has lapsed, count from the tag index without visiting the table.
+  private HAS_EXPIRED = "EXISTS (SELECT 1 FROM directory_tags WHERE expires_at <= #{NOW_EPOCH})"
+  private LIVE_COUNT  = <<-SQL
+    CASE WHEN #{HAS_EXPIRED} THEN
+      (SELECT COUNT(*) FROM directory_tags dt WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+    ELSE
+      (SELECT COUNT(*) FROM directory_tags dt WHERE dt.tag_id = t.id)
+    END
+    SQL
+
   # Group by the unique name in output order. Only singletons need a
   # directory lookup, and only when hiding basename aliases. In that
   # branch dt.directory_id is unambiguous (one active association).
   def each_tag_summary(*, check_name : Bool = false, &)
     unless check_name
       @db.query_each(<<-SQL) do |row|
-        SELECT t.name, (SELECT COUNT(*) FROM directory_tags dt
-                        WHERE dt.tag_id = t.id AND #{NOT_EXPIRED_DT})
+        SELECT t.name, #{LIVE_COUNT}
         FROM tags t ORDER BY t.name
         SQL
         name, count = row.read(String, Int64)
