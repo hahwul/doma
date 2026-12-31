@@ -124,7 +124,7 @@ module Doma::CLI
       with_registry(dry_run) do |db|
         results = [] of JsonRow
         failures = 0
-        positional.each_slice(WRITE_BATCH) do |paths|
+        positional.each_slice(WRITE_BATCH, reuse: true) do |paths|
           # Do filesystem checks, Git probes and trash lookups before
           # taking the SQLite writer lock. Retain input order on errors.
           batch = paths.map do |path|
