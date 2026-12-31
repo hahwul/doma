@@ -197,8 +197,10 @@ module Doma::CLI
             STDOUT << path << sep
             written = true
           end
-          # A miss still needs the usual hints, including expired matches.
           return if written
+          if tag_in.empty? && tag_ex.empty? && any_tags.empty?
+            return report_empty(db, tags, excludes, any_tags, query, 0_i64)
+          end
         end
 
         if paths_only && stream && !dynamic && query
