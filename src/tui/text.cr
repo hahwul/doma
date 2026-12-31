@@ -60,6 +60,7 @@ module Doma
       # The longest suffix of `text` that fits in `room` columns, so the end
       # being typed (and the cursor after it) stays visible.
       def tail_fit(text : String, room : Int) : String
+        return text if text.bytesize <= room
         reader = Char::Reader.new(text, text.bytesize)
         start = text.bytesize
         while char = reader.previous_char?
