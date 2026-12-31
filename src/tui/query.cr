@@ -121,6 +121,10 @@ module Doma
 
       def each_candidate(entries : Array(Entry), parsed : Parsed, &)
         has_tags = !parsed.tag_includes.empty? || !parsed.tag_excludes.empty?
+        if !has_tags && parsed.id_prefixes.empty?
+          entries.each_with_index { |entry, index| yield entry, index }
+          return
+        end
         entries.each_with_index do |entry, index|
           next unless id_satisfy?(entry, parsed)
           next if has_tags && !TagGlob.satisfy?(entry.tags, parsed.tag_includes, parsed.tag_excludes)
