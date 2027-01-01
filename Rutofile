@@ -1,89 +1,84 @@
-alias b := build
-alias t := test
-alias c := check
-alias vc := version-check
-alias vu := version-update
-
-# List available recipes.
-default:
-    @just --list
-
+# @group build
+# @alias b
 # Build the doma binary (debug, fast iteration).
-[group('build')]
-build:
+build [shards]:
     shards install
     shards build
 
+# @group build
 # Release build (--release --no-debug --production).
-[group('build')]
-build-release:
+build-release [shards]:
     shards build --release --no-debug --production
 
+# @group build
 # Run the bench harness against a seeded temp DB.
-[group('build')]
-bench:
+bench [crystal]:
     crystal run --release bench/bench.cr
 
+# @group build
 # Remove build artifacts.
-[group('build')]
 clean:
     rm -rf bin/ lib/ .shards/
     find . -name '*.dwarf' -type f -delete
 
+# @group development
+# @alias t
 # Run the full spec suite.
-[group('development')]
-test:
+test [shards, crystal]:
     shards build
     crystal spec
 
+# @group development
 # Auto-format and auto-fix lint issues.
-[group('development')]
-fix:
+fix [crystal]:
     crystal tool format
     ./lib/ameba/bin/ameba.cr --fix
 
+# @group development
+# @alias c
 # Verify formatting and lint without changing anything.
-[group('development')]
-check:
+check [crystal]:
     crystal tool format --check
     ./lib/ameba/bin/ameba.cr
 
+# @group development
+# @alias vc
 # Check version consistency across all files.
-[group('development')]
-version-check:
+version-check [crystal]:
     crystal run scripts/version_check.cr
 
+# @group development
+# @alias vu
 # Update version across all files.
-[group('development')]
-version-update:
+version-update [crystal]:
     crystal run scripts/version_update.cr
 
+# @group docs
 # Serve the docs site locally (http://localhost:3000).
-[group('docs')]
-docs-serve:
+docs-serve [hwaro]:
     hwaro serve -i docs --base-url="http://localhost:3000"
 
+# @group docs
 # Build the docs site for deployment.
-[group('docs')]
-docs-build:
+docs-build [hwaro]:
     hwaro build -i docs
 
+# @group docs
 # Install hwaro (the SSG used to build doma's docs).
-[group('docs')]
-docs-deps:
+docs-deps [brew]:
     brew install hahwul/hwaro/hwaro
 
+# @group container
 # Build the local Docker image.
-[group('container')]
-docker-build:
+docker-build [docker]:
     docker build -t doma:dev -f docker/Dockerfile .
 
+# @group container
 # Run the locally-built image with persistent state mount.
-[group('container')]
-docker-run:
+docker-run [docker]:
     docker run --rm -it -v "$HOME/.config/doma:/root/.config/doma" doma:dev
 
+# @group release
 # Print the version declared in shard.yml.
-[group('release')]
 version:
-    @grep '^version:' shard.yml | awk '{print $2}'
+    grep '^version:' shard.yml | awk '{print $2}'
