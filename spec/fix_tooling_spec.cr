@@ -58,10 +58,10 @@ describe "tooling fixes" do
     File.read(File.join(ROOT, "shard.lock")).should_not contain("77bf37bb")
   end
 
-  it "[#68] `just test` builds bin/doma before running the specs" do
-    recipe = File.read(File.join(ROOT, "justfile"))[/(?m)^test:\n((?:    .*\n)+)/, 1]
-    recipe.should contain("shards build")
-    recipe.index!("shards build").should be < recipe.index!("crystal spec")
+  it "[#68] `ruto test` builds bin/doma before running the specs" do
+    task = File.read(File.join(ROOT, "Rutofile"))[/(?m)^test(?: \[[^\]]+\])?:\n((?:    .*\n)+)/, 1]
+    task.should contain("shards build")
+    task.index!("shards build").should be < task.index!("crystal spec")
   end
 
   it "[#83] spec_helper drops DOMA_DB / DOMA_CONFIG / DOMA_YES / DOMA_CD_FILE" do
